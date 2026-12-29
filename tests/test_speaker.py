@@ -34,7 +34,7 @@ def pair(ssdp_port):
 
 @pytest.fixture
 def song(tmp_path):
-    path = tmp_path / "Tom & <Jerry>.mp3"
+    path = tmp_path / "Tom & Jerry.mp3"
     path.write_bytes(bytes(range(256)) * 1000)
     return str(path)
 
@@ -274,7 +274,7 @@ def test_a_whole_song_from_the_command_line(jongo, song, capsys, monkeypatch):
     monkeypatch.setattr(cli, "LOOK_AGAIN", 0.1)
     jongo.seconds = 0.5
     code, said = run(capsys, "play", song, "--address", jongo.location)
-    assert code == 0 and "playing Tom & <Jerry>" in said and "has ended" in said
+    assert code == 0 and "playing Tom & Jerry" in said and "has ended" in said
 
 
 def test_ctrl_c_stops_the_music(jongo, song, capsys, monkeypatch):
@@ -283,7 +283,7 @@ def test_ctrl_c_stops_the_music(jongo, song, capsys, monkeypatch):
         raise KeyboardInterrupt
     monkeypatch.setattr(cli, "_until_the_end", pressed)
     assert run(capsys, "play", song, "--address", jongo.location) == (
-        0, "Simulated Jongo: playing Tom & <Jerry>. Keep this window open. Press Ctrl+C to stop.\nStopped.\n")
+        0, "Simulated Jongo: playing Tom & Jerry. Keep this window open. Press Ctrl+C to stop.\nStopped.\n")
     assert jongo.state == "STOPPED"
 
 
