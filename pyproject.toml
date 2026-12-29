@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "device-reviver"
+description = "Keep using smart home devices after the maker shuts down its servers."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dynamic = ["version"]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest", "pywemo"]
+
+[project.scripts]
+reviver = "device_reviver.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "device_reviver.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 115
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "S3"]
+ignore = ["S314"]  # XML from devices: DOCTYPE/ENTITY is rejected before parsing
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]

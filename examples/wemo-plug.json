@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "name": "com.belkin.wemoandroid",
+  "made_from": {
+    "app": "com.belkin.wemoandroid",
+    "version": "1.30.2",
+    "sha256": "64f9c496b6c81f6113c7efe51aed6de5b013f529ad9596b50d64de779cf16183"
+  },
+  "tested_on_real_device": false,
+  "route": "upnp",
+  "search": [
+    "urn:Belkin:service:basicevent:1"
+  ],
+  "switch": {
+    "service": "urn:Belkin:service:basicevent:1",
+    "get": "GetBinaryState",
+    "set": "SetBinaryState",
+    "argument": "BinaryState",
+    "on": "1",
+    "off": "0"
+  },
+  "notes": [
+    "The service was chosen because it is the service the app uses in the most places.",
+    "on = 1 and off = 0 is the usual UPnP convention. It was assumed, not found in the app.",
+    "The controller checks the service and commands with the device before using them."
+  ]
+}

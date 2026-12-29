@@ -1,0 +1,16 @@
+# Never commit a company's app or anything unpacked from it.
+*.apk
+*.xapk
+*.apks
+*.apkm
+*.dex
+*.smali
+*.jar
+downloads/
+
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/

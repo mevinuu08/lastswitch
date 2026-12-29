@@ -1,0 +1,124 @@
+# Device Reviver
+
+**Did the company behind your smart plug, light or speaker switch off its servers? This tool helps you find
+out whether the device can still be used at home, and lets you switch it on and off yourself.**
+
+Many smart devices listen on your home Wi-Fi. They only *seem* dead because the maker's app insists on the
+maker's servers. The old app usually still contains the words the device understands. Device Reviver reads
+the app, finds those words, and uses them.
+
+It is free, collects nothing, needs no account, and never sends anything to the internet.
+
+> **Early version.** It has been tested with real apps and a *simulated* plug, but **not yet with any real
+> device**. See [What doesn't work yet](#what-doesnt-work-yet).
+
+## What you need
+
+- A computer (Linux, Mac or Windows) with [Python](https://www.python.org/downloads/) 3.11 or newer.
+- The device's old Android app, as an `.apk` or `.xapk` file. If the app is still on your phone, a "backup APK"
+  app can save it. This project does not provide or link to company apps.
+
+There is nothing to install. Download this folder, open a terminal in it, and use the commands below. (On
+Windows, type `py` instead of `python3`.)
+
+## 1. Can my device be saved?
+
+```
+python3 reviver.py scan my-old-app.apk
+```
+
+You get one of four answers, the reasons, and where in the app each clue was found:
+
+| Answer | Meaning |
+|---|---|
+| **Likely yes** | The app finds the device on your Wi-Fi and sends it commands directly. |
+| **Probably not** | Everything we found goes through the maker's servers. |
+| **Locked** | The app seems to need a secret key. This tool stops there, on purpose. |
+| **Not enough evidence** | We could not tell. Sometimes with hints worth following up. |
+
+The answer comes from reading the app. It is not a promise about your device. The app is never run.
+
+## 2. Try it without a device
+
+Start a pretend plug in one window:
+
+```
+python3 reviver.py simulate
+```
+
+In a second window, switch it on:
+
+```
+python3 reviver.py on examples/wemo-plug.json --this-computer
+```
+
+## 3. Use a real device
+
+If the answer was "likely yes", save what was learned as a *profile*, then look for your device:
+
+```
+python3 reviver.py scan my-old-app.apk --profile my-device.json
+```
+```
+python3 reviver.py find my-device.json
+```
+
+`find` only looks. These change something:
+
+```
+python3 reviver.py on my-device.json
+```
+```
+python3 reviver.py off my-device.json
+```
+
+Prefer buttons? `python3 reviver.py web my-device.json` opens a small page that only this computer can reach.
+
+Your computer and the device must be on the same Wi-Fi. If the search finds nothing but you know the device's
+address, add for example `--address http://192.168.1.50:49153/setup.xml`.
+
+Do not factory-reset a device whose servers are gone. You may not be able to connect it to Wi-Fi again.
+
+## What it will not do
+
+- Break locks, guess passwords, extract secret keys or get around encryption.
+- Contact anything outside your home network.
+- Send a device a command that the device does not itself say it has.
+
+Use it only with devices that are yours.
+
+## What doesn't work yet
+
+- **No real device has been tried.** The pretend plug copies replies that other projects recorded from real
+  Wemo plugs, and the independent [pywemo](https://github.com/pywemo/pywemo) library can control it. That is
+  good evidence, not proof.
+- **Only on and off.** No dimming, colours, heating, timers or energy use.
+- **Automatic profiles only for UPnP devices** (the method Wemo uses). For devices with plain web addresses you
+  [fill in the profile by hand](docs/profiles.md). Bluetooth, MQTT and private protocols are detected but cannot
+  be controlled.
+- **It misses things.** In our tests it said "not enough evidence" for several devices that are known to work
+  locally, such as Logitech Harmony and Roku. It did find the right hints. [See every result](docs/tested-apps.md).
+- **"Likely yes" has been confirmed on one real app only**, Wemo, plus made-up test apps.
+- **"Locked" and "probably not" have only been tested with made-up apps.** A real locked device may be reported
+  as "not enough evidence", or even as "likely yes" if the lock is hidden in another part of the app.
+- Apps made with Flutter, .NET or compiled React Native can only be partly read. The report says so.
+- It cannot connect a device to a new Wi-Fi network.
+
+If you have a Wemo plug: [pywemo](https://github.com/pywemo/pywemo),
+[Wemo Ops Center](https://github.com/qrussell/wemo-ops-center) and
+[Dibby Wemo Manager](https://github.com/K0rb3nD4ll4S/dibby-wemo-manager) already do much more than this tool.
+Wemo is here because the right answers are known, so the method can be checked.
+
+## For developers
+
+- [How it decides](docs/how-it-decides.md) · [Profiles](docs/profiles.md) · [Apps tested](docs/tested-apps.md)
+- No dependencies beyond Python itself. `pip install .` gives you a `reviver` command.
+- `reviver scan app.apk --json report.json` writes everything for other programs.
+- Tests: `pip install '.[test]'`, then `pytest`. They stay on your own computer.
+
+## Thanks
+
+The pretend plug was written from what these projects learned about real ones: pywemo (MIT; its device folder
+comes from ouimeaux, BSD) and Dibby Wemo Manager (MIT). No code was copied from them.
+
+Not connected with Belkin or any other maker. Product names belong to their owners. [MIT licence](LICENSE).
