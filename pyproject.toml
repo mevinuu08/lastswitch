@@ -12,7 +12,7 @@ dynamic = ["version"]
 dependencies = []
 
 [project.optional-dependencies]
-test = ["pytest", "pywemo"]
+test = ["pytest", "pywemo", "upnpclient"]
 
 [project.urls]
 Homepage = "https://github.com/mevinuu08/lastswitch"

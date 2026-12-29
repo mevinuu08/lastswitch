@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 import time
 
-from . import __version__, control, profile
+from . import __version__, control, profile, speaker
 from .appfile import AppFileError
 from .control import one_line
+from .music import MusicFile, kind_for
 from .scan import Report, scan
 
 _KINDS = {
@@ -25,7 +28,8 @@ _QUIET = ("cloud_host", "key_word", "device_path", "upnp_library")
 
 def _say(text: str = "") -> None:
     """Everything printed goes through here: no app, device or profile can send terminal codes."""
-    print("\n".join("".join(c if c.isprintable() else "?" for c in line) for line in text.split("\n")))
+    lines = ("".join(c if c.isprintable() else "?" for c in line) for line in text.split("\n"))
+    print("\n".join(lines), flush=True)
 
 
 def _tool() -> str:
@@ -188,8 +192,137 @@ def _web(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- speakers ---------------------------------------------------------------------------
+
+_DONE = {"pause": "paused", "resume": "playing", "stop": "stopped"}
+LOOK_AGAIN = 2.0  # seconds between looks while a song plays
+
+
+def _speakers(args: argparse.Namespace) -> list[speaker.Speaker]:
+    """The speakers the person means. The first one leads if there are several."""
+    interface = "127.0.0.1" if args.this_computer else args.interface
+    found = speaker.find_speakers(args.address, interface, args.seconds, args.any_maker)
+    if not found:
+        raise control.DeviceError("no speaker was found. Check that it is switched on and on the same Wi-Fi as "
+                                  "this computer. Speakers do not always answer, so try again too")
+    if args.what == "find" or args.everywhere:
+        return found
+    if not args.device:
+        if len(found) > 1:
+            raise control.DeviceError("there is more than one speaker: " + ", ".join(s.name for s in found)
+                                      + '. Say which one with --device "NAME", or use --everywhere')
+        return found
+    chosen = []
+    for wanted in args.device:
+        same = [s for s in found if wanted.casefold() in [text.casefold() for text in (s.name, s.id, s.address)]]
+        if len(same) != 1:
+            raise control.DeviceError(f"{'no speaker is' if not same else 'several speakers are'} called {wanted}"
+                                      + (" (use the id or address from the find command)" if same else
+                                         ". Found: " + ", ".join(s.name for s in found)))
+        chosen += [s for s in same if s not in chosen]
+    return chosen
+
+
+def _play(args: argparse.Namespace) -> int:
+    if re.match(r"(?i)https?://", args.music):
+        if not re.fullmatch(r"[!-~]{1,2000}", args.music) or not control.hostname(args.music):
+            raise control.DeviceError("that is not a proper web address")
+    elif not os.path.isfile(args.music):
+        raise control.DeviceError(f"there is no file called {args.music}")
+    speakers = _speakers(args)
+    names = " and ".join(s.name for s in speakers)
+    if re.match(r"(?i)https?://", args.music):
+        try:
+            speaker.play(speakers, args.music, "Radio")
+        except control.DeviceError as err:
+            hint = (". Old speakers often cannot open https:// addresses; try the http:// one"
+                    if args.music.lower().startswith("https") else
+                    ". Use the address of the music stream itself, not of the station's web page")
+            raise control.DeviceError(f"{err}{hint}") from err
+        _say(f"{names}: playing. The speaker goes on by itself; stop it with the stop command.")
+        return 0
+    kind = kind_for(args.music, speakers[0].accepts())
+    listeners = [control.hostname(s.address) for s in speakers]
+    with MusicFile(args.music, kind, listeners) as music:
+        title = os.path.splitext(os.path.basename(args.music))[0]
+        try:
+            speaker.play(speakers, music.url, title, kind)
+            _say(f"{names}: playing {title}. Keep this window open. Press Ctrl+C to stop.")
+            _until_the_end(speakers[0])
+        except KeyboardInterrupt:
+            speakers[0].stop()
+            _say("Stopped.")
+            return 0
+    speakers[0].leave_group()
+    _say("The music has ended.")
+    return 0
+
+
+def _until_the_end(leader: speaker.Speaker) -> None:
+    silent = 0
+    while True:
+        time.sleep(LOOK_AGAIN)
+        try:
+            if leader.state()[0] in ("STOPPED", "NO_MEDIA_PRESENT"):
+                return
+            silent = 0
+        except control.DeviceError:
+            silent += 1  # Wi-Fi hiccups are normal
+            if silent == 5:
+                raise
+
+
+def _speaker(args: argparse.Namespace) -> int:
+    if args.what == "play":
+        return _play(args)
+    speakers = _speakers(args)
+    if args.what in ("find", "status"):
+        for one, state in zip(speakers, control.together(_speaker_status, speakers), strict=True):
+            _say(f"{one.name} is {state or 'not answering in time'}")
+            if args.what == "find":
+                _say(f"    {one.model}\n    id {one_line(one.id)}\n    at {one.address}")
+        return 0
+    problems = 0
+    for one in speakers:
+        try:
+            if args.what == "volume":
+                one.set_volume(args.level)
+                _say(f"{one.name}: volume {one.volume()}.")
+            else:
+                {"pause": one.pause, "resume": one.resume, "stop": one.stop}[args.what]()
+                _say(f"{one.name}: {_DONE[args.what]}.")
+        except control.DeviceError as err:  # the other speakers should still get the command
+            problems = 2
+            _say(f"Sorry: {err}.")
+    return problems
+
+
+def _speaker_status(one: speaker.Speaker) -> str:
+    try:
+        return one.status()
+    except control.DeviceError as err:
+        return f"not answering: {err}"
+
+
 def _simulate(args: argparse.Namespace) -> int:
-    from .simulator import SimulatedPlug
+    from .simulator import SimulatedPlug, SimulatedSpeaker
+    if args.speaker:
+        name = args.name or "Simulated Jongo"
+        with SimulatedSpeaker(port=args.port or 0, name=name, number=os.getpid()) as jongo:
+            _say(f"A pretend Jongo speaker called {jongo.name} is running on this computer. It makes no sound.")
+            _say(f"In another window: {_tool()} speaker play YOUR-SONG.mp3 --this-computer")
+            _say("Press Ctrl+C to stop.")
+            was = None
+            try:
+                while True:
+                    now = (speaker._WORDS.get(jongo.state, jongo.state), jongo.volume)
+                    if now != was:
+                        was = now
+                        _say(f"The speaker is {now[0]}, volume {now[1]}")
+                    time.sleep(0.2)
+            except KeyboardInterrupt:
+                return 0
+    args.port = 49153 if args.port is None else args.port
     with SimulatedPlug(port=args.port) as plug:
         _say(f"A pretend Wemo plug is running on this computer at {plug.location}")
         _say(f"In another window: {_tool()} on examples/wemo-plug.json --this-computer")
@@ -203,6 +336,30 @@ def _simulate(args: argparse.Namespace) -> int:
                 time.sleep(0.2)
         except KeyboardInterrupt:
             return 0
+
+
+def _add_speaker(commands: argparse._SubParsersAction) -> None:
+    p = commands.add_parser("speaker", help="play music on a Pure Jongo or other network speaker")
+    actions = p.add_subparsers(dest="what", required=True, metavar="WHAT")
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument("--device", action="append", metavar="NAME",
+                         help="which speaker (name, id or address); repeat it for several")
+    options.add_argument("--everywhere", action="store_true", help="all speakers that are found")
+    options.add_argument("--any-maker", action="store_true", help="also other makers' network speakers and TVs")
+    options.add_argument("--address", help="skip the search and use this address")
+    options.add_argument("--interface", metavar="IP", help="this computer's address on the right network")
+    options.add_argument("--this-computer", action="store_true",
+                         help="only look on this computer (for the pretend speaker)")
+    options.add_argument("--seconds", type=float, default=5.0, help="how long to search (default 5)")
+    for name, text in (("find", "find speakers on your Wi-Fi"), ("status", "what is it doing?"),
+                       ("play", "play a music file, or an internet radio address"), ("pause", "pause"),
+                       ("resume", "go on after a pause"), ("stop", "stop"), ("volume", "set how loud, 0 to 100")):
+        a = actions.add_parser(name, parents=[options], help=text)
+        if name == "play":
+            a.add_argument("music", help="a music file on this computer, or a radio address (http://...)")
+        if name == "volume":
+            a.add_argument("level", type=int, help="0 to 100")
+        a.set_defaults(run=_speaker)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -238,8 +395,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("web", parents=[network], help="a small page with on/off buttons")
     p.add_argument("--port", type=int, default=8770)
     p.set_defaults(run=_web)
-    p = commands.add_parser("simulate", help="run a pretend Wemo plug to try things out")
-    p.add_argument("--port", type=int, default=49153)
+    _add_speaker(commands)
+    p = commands.add_parser("simulate", help="run a pretend Wemo plug or speaker to try things out")
+    p.add_argument("--speaker", action="store_true", help="a pretend Jongo speaker instead of a plug")
+    p.add_argument("--name", help="what to call the pretend speaker")
+    p.add_argument("--port", type=int)
     p.set_defaults(run=_simulate)
     return parser
 

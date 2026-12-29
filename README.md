@@ -81,10 +81,32 @@ address, add for example `--address http://192.168.1.50:49153/setup.xml`.
 
 Do not factory-reset a device whose servers are gone. You may not be able to connect it to Wi-Fi again.
 
+## Pure Jongo speakers
+
+Pure closed the service behind the Pure Connect app in May 2023. The speakers still take commands on your home
+Wi-Fi, without a password. No app file or profile is needed:
+
+```
+python3 lastswitch.py speaker find
+```
+```
+python3 lastswitch.py speaker play my-song.mp3
+```
+```
+python3 lastswitch.py speaker volume 30
+```
+
+There is also `pause`, `resume`, `stop` and `status`. `play` also takes the web address of an internet radio
+stream. With several speakers, add `--device "Kitchen"`; repeat it to let several play together (experimental).
+[More about speakers](docs/speakers.md), including how to get a Jongo onto your Wi-Fi without the app.
+
+No speaker at hand? Run `python3 lastswitch.py simulate --speaker`, and add `--this-computer` to the commands above.
+
 ## What it will not do
 
 - Break locks, guess passwords, extract secret keys or get around encryption.
-- Contact anything outside your home network.
+- Contact anything outside your home network. (If you give a speaker an internet radio address, the *speaker*
+  fetches it.)
 - Use a profile with plain web addresses before showing you what it will send and asking.
 - Send a UPnP device a command that the device does not itself say it has. (Devices with plain web addresses cannot
   say, so they get exactly what you write in the profile.)
@@ -94,10 +116,16 @@ are sent, so read it first.
 
 ## What doesn't work yet
 
-- **No real device has been tried.** The pretend plug copies replies that other projects recorded from real
+- **No real device has been tried**, neither a plug nor a speaker. The speaker commands do work with
+  [Rygel](https://github.com/GNOME/rygel), the open-source player that Jongo speakers have inside, but in a
+  much newer version. If you own a Jongo, please [tell us what happens](https://github.com/mevinuu08/lastswitch/issues).
+- **Playing on several speakers together is a careful guess**, based on another project's code. It has only been
+  tried with pretend speakers.
+- The pretend plug copies replies that other projects recorded from real
   Wemo plugs, and the independent [pywemo](https://github.com/pywemo/pywemo) library can control it. That is
   good evidence, not proof.
-- **Only on and off.** No dimming, colours, heating, timers or energy use.
+- **Only on and off** for plugs and lights. No dimming, colours, heating, timers or energy use.
+- **One song at a time** on speakers, and no buttons for them on the web page yet.
 - **Automatic profiles only for UPnP devices** (the method Wemo uses). For devices with plain web addresses you
   [fill in the profile by hand](docs/profiles.md). Bluetooth, MQTT and private protocols are detected but cannot
   be controlled.
@@ -124,6 +152,7 @@ Wemo is here because the right answers are known, so the method can be checked.
 ## Thanks
 
 The pretend plug was written from what these projects learned about real ones: pywemo (MIT; its device folder
-comes from ouimeaux, BSD) and Dibby Wemo Manager (MIT). No code was copied from them.
+comes from ouimeaux, BSD) and Dibby Wemo Manager (MIT). The speaker part owes its facts to devicecast (MIT), Rygel
+(LGPL), FHEM's DLNARenderer module (GPL) and the King Don Jon blog. No code was copied from any of them.
 
-Not connected with Belkin or any other maker. Product names belong to their owners. [MIT licence](LICENSE).
+Not connected with Belkin, Pure or any other maker. Product names belong to their owners. [MIT licence](LICENSE).

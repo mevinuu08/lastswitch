@@ -9,13 +9,14 @@ import random
 import socket
 import sys
 import threading
+import xml.etree.ElementTree as ET
 from urllib.request import urlopen
 
 import pytest
 from conftest import WEMO
 from fakeapp import ACME_LAMP, make_app
 
-from lastswitch import control, profile, simulator
+from lastswitch import control, profile, simulator, speaker
 from lastswitch.appfile import AppFileError
 from lastswitch.detect import Clues, scan_binary, scan_text
 from lastswitch.scan import scan
@@ -152,6 +153,45 @@ def test_random_device_replies(monkeypatch):
         except control.DeviceError:
             pass
     assert opened > 100
+
+
+def test_random_speaker_replies(monkeypatch):
+    rnd = random.Random(8)
+    jongo = simulator.SimulatedSpeaker()  # only asked for its answers, never started
+    jongo._http.server_close()
+    jongo._listen = lambda song: None
+    monkeypatch.setattr(speaker, "START", 0.05)
+    played = 0
+
+    def request(method, url, body=None, headers=None):
+        assert url.startswith(f"http://127.0.0.1:{jongo.port}/")
+        path = url.split(str(jongo.port), 1)[1]
+        if method == "GET":
+            page, status = jongo.page(path) or "", 200
+        else:
+            service, action = headers["SOAPACTION"].strip('"').split("#")
+            values = {v.tag: v.text or "" for v in ET.fromstring(body)[0][0]}
+            said = jongo.soap(service, action, values)
+            page = (simulator._FAULT.format(code=said or 401, text="Error") if not isinstance(said, str)
+                    else simulator._REPLY.format(action=action, service=service, body=said))
+            status = 200 if isinstance(said, str) else 500
+        data = page.encode()
+        return status, damage(rnd, data) if rnd.random() < 0.15 else data
+
+    monkeypatch.setattr(control, "request", request)
+    for _ in range(300 * ROUNDS):
+        try:
+            one = speaker.open_speaker(jongo.location)
+            assert one.name.isprintable()
+            one.accepts()
+            assert one.status().isprintable()
+            one.set_volume(rnd.randrange(101))
+            speaker.play([one, one] if rnd.random() < 0.5 else [one], "http://radio.example/", "x")
+            played += 1
+            one.stop()
+        except control.DeviceError:
+            pass
+    assert played > 20 * ROUNDS
 
 
 def test_random_search_replies(monkeypatch):

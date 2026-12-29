@@ -36,6 +36,10 @@ MAX_FOUND_PER_SENDER = 8
 class DeviceError(RuntimeError):
     """The device could not be used. The text says why, in plain words."""
 
+    def __init__(self, text: str, code: int = 0):
+        super().__init__(text)
+        self.code = code  # the device's own UPnP error number, if it gave one
+
 
 def one_line(text: str) -> str:
     """Text from a device or an app, made safe to print: no line breaks, no terminal codes."""
@@ -195,6 +199,70 @@ def search(targets: list[str], interface: str | None = None, seconds: float = 3.
     return found
 
 
+# --- talking to UPnP devices ------------------------------------------------------------
+
+@dataclass
+class Service:
+    """One group of commands, as the device itself describes it."""
+    kind: str
+    control_url: str
+    actions: dict[str, list[tuple[str, str]]]  # command -> its values, in order, as (name, direction)
+    page: ET.Element
+
+
+def describe(address: str) -> ET.Element:
+    """The device's own description of itself."""
+    status, data = request("GET", address)
+    if status != 200:
+        raise DeviceError(f"{address} answered with error {status}")
+    root = _xml(data, "the device's description")
+    if not _all(root, "device"):
+        raise DeviceError(f"{address} is not a device description")
+    return root
+
+
+def open_service(address: str, element: ET.Element) -> Service | None:
+    """Read what a service can do. None if it points somewhere else or makes no sense."""
+    kind = _text(element, "serviceType")
+    try:
+        control = urljoin(address, _text(element, "controlURL"))
+        details = urljoin(address, _text(element, "SCPDURL"))
+        elsewhere = any(urlsplit(u).netloc != urlsplit(address).netloc for u in (control, details))
+    except ValueError:
+        return None
+    if not re.fullmatch(r"[\w:.-]+", kind, re.ASCII) or elsewhere:
+        return None
+    status, data = request("GET", details)
+    if status != 200:
+        return None
+    page = _xml(data, details)
+    actions = {_text(a, "name"): [(_text(v, "name"), _text(v, "direction").lower()) for v in _all(a, "argument")]
+               for a in _all(page, "action")}
+    return Service(kind, control, actions, page)
+
+
+def soap(who: str, service: str, control_url: str, action: str, values: dict[str, str]) -> dict[str, str]:
+    """Send one command and return the values in the answer."""
+    arguments = "".join(f"<{k}>{escape(v)}</{k}>" for k, v in values.items())
+    body = ('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+            's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+            f'<u:{action} xmlns:u="{escape(service)}">{arguments}</u:{action}>'
+            "</s:Body></s:Envelope>")
+    status, data = request("POST", control_url, body, {
+        "Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{service}#{action}"'})
+    if status in (401, 403):
+        raise DeviceError(f"{who} refused the command. It is probably locked.")
+    if status != 200:
+        code = re.search(rb"<(?:\w+:)?errorCode>\s*(\d{3})\s*<", data)
+        raise DeviceError(f"{who} did not accept {action} (error {status})", int(code[1]) if code else 0)
+    answer = next((n for n in _xml(data, "the device's answer").iter()
+                   if n.tag.split("}")[-1] == f"{action}Response"), None)
+    if answer is None:
+        raise DeviceError(f"{who} gave an answer we do not understand")
+    return {child.tag.split("}")[-1]: (child.text or "").strip() for child in answer}
+
+
 # --- devices --------------------------------------------------------------------------
 
 @dataclass
@@ -207,23 +275,7 @@ class UpnpDevice:
     switch: dict
 
     def _call(self, action: str, values: dict[str, str]) -> dict[str, str]:
-        arguments = "".join(f"<{k}>{escape(v)}</{k}>" for k, v in values.items())
-        body = ('<?xml version="1.0" encoding="utf-8"?>\n'
-                '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
-                's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
-                f'<u:{action} xmlns:u="{escape(self.service)}">{arguments}</u:{action}>'
-                "</s:Body></s:Envelope>")
-        status, data = request("POST", self.control_url, body, {
-            "Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{self.service}#{action}"'})
-        if status in (401, 403):
-            raise DeviceError(f"{self.name} refused the command. It is probably locked.")
-        if status != 200:
-            raise DeviceError(f"{self.name} did not accept {action} (error {status})")
-        answer = next((n for n in _xml(data, "the device's answer").iter()
-                       if n.tag.split("}")[-1] == f"{action}Response"), None)
-        if answer is None:
-            raise DeviceError(f"{self.name} gave an answer we do not understand")
-        return {child.tag.split("}")[-1]: (child.text or "").strip() for child in answer}
+        return soap(self.name, self.service, self.control_url, action, values)
 
     def raw_state(self) -> str:
         answer = self._call(self.switch["get"], {})
@@ -306,52 +358,43 @@ def set_power(device: Device, on: bool) -> str:
 
 def open_upnp(profile: dict, address: str) -> UpnpDevice:
     """Read the device's own description and check that it has our commands."""
-    status, data = request("GET", address)
-    if status != 200:
-        raise DeviceError(f"{address} answered with error {status}")
-    root = _xml(data, "the device's description")
-    device = next(iter(_all(root, "device")), None)
-    if device is None:
-        raise DeviceError(f"{address} is not a device description")
+    root = describe(address)
+    device = _all(root, "device")[0]
     switch = profile["switch"]
     services = _all(root, "service")
     # Expected service first, then the others, as the original apps do.
     services.sort(key=lambda s: _text(s, "serviceType") != switch.get("service"))
     problem = ""
     end = time.monotonic() + PATIENCE
-    for service in services[:MAX_SERVICES]:
+    for element in services[:MAX_SERVICES]:
         if time.monotonic() > end:
             raise DeviceError(f"the device at {address} took too long")
-        kind = _text(service, "serviceType")
         try:
-            control = urljoin(address, _text(service, "controlURL"))
-            details = urljoin(address, _text(service, "SCPDURL"))
-            elsewhere = any(urlsplit(u).netloc != urlsplit(address).netloc for u in (control, details))
-        except ValueError:
-            continue
-        if not re.fullmatch(r"[\w:.-]+", kind, re.ASCII) or elsewhere:
-            continue
-        try:
-            status, data = request("GET", details)
-            actions = {_text(a, "name"): a for a in _all(_xml(data, details), "action")} if status == 200 else {}
+            service = open_service(address, element)
         except DeviceError as err:
             problem = f" ({err})"
             continue
-        if switch["get"] in actions and switch["set"] in actions:
-            inputs = [_text(a, "name") for a in _all(actions[switch["set"]], "argument")
-                      if _text(a, "direction").lower() != "out"]
-            if any(_text(a, "direction").lower() == "in" for a in _all(actions[switch["get"]], "argument")):
+        if service and switch["get"] in service.actions and switch["set"] in service.actions:
+            if any(way == "in" for _, way in service.actions[switch["get"]]):
                 problem = f" ({switch['get']} is not a plain question)"
                 continue
-            if switch["argument"] not in inputs:
+            if switch["argument"] not in [name for name, way in service.actions[switch["set"]] if way != "out"]:
                 problem = f" ({switch['set']} does not take {switch['argument']})"
                 continue
             return UpnpDevice(one_line(_text(device, "friendlyName")) or "Unnamed device",
-                              _text(device, "UDN") or address, address, kind, control, switch)
+                              _text(device, "UDN") or address, address, service.kind, service.control_url, switch)
     raise DeviceError(f"the device at {address} does not offer {switch['get']} and {switch['set']}{problem}")
 
 
-def _not_this_computer(host: str, interface: str | None) -> None:
+def hostname(url: str) -> str:
+    """The host in an address, or nothing if it is not a proper address."""
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+
+
+def not_this_computer(host: str, interface: str | None) -> None:
     """A profile from a stranger must not talk to other programs on this computer."""
     if host.startswith("127.") and not (interface or "").startswith("127."):
         raise DeviceError(f"{host} is this computer itself; add --this-computer if you mean that")
@@ -370,11 +413,11 @@ def find(profile: dict, address: str | None = None, interface: str | None = None
             host = urlsplit(where).hostname
         except ValueError as err:
             raise DeviceError(f"{where} is not a proper address ({err})") from err
-        _not_this_computer(_home_address(host or where), interface)
+        not_this_computer(_home_address(host or where), interface)
         return [HttpDevice(one_line(profile.get("name") or where), where, where, profile["switch"])]
     if address:
         try:
-            _not_this_computer(urlsplit(address).hostname or "", interface)
+            not_this_computer(urlsplit(address).hostname or "", interface)
         except ValueError as err:
             raise DeviceError(f"{address} is not a proper address ({err})") from err
         return [open_upnp(profile, address)]

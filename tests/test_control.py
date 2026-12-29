@@ -83,7 +83,7 @@ def test_two_plugs(wemo, ssdp_port):
 def test_a_plug_that_ignores_us_is_reported(wemo, plug, monkeypatch):
     monkeypatch.setattr(control.time, "sleep", lambda _: None)
     device = control.open_upnp(wemo, plug.location)
-    monkeypatch.setattr(plug, "soap", lambda action, values: "<BinaryState>0</BinaryState>")
+    monkeypatch.setattr(plug, "soap", lambda service, action, values: "<BinaryState>0</BinaryState>")
     with pytest.raises(control.DeviceError, match="did not turn on"):
         control.set_power(device, True)
 
@@ -276,7 +276,7 @@ def test_two_devices_with_one_id_are_both_shown(wemo, monkeypatch):
     ("Error", None), ("", None), ("unknown", None), ("-1", None), ("standby", None)])
 def test_only_clear_answers_count_as_on_or_off(wemo, plug, monkeypatch, said, on):
     device = control.open_upnp(wemo, plug.location)
-    monkeypatch.setattr(plug, "soap", lambda action, values: f"<BinaryState>{said}</BinaryState>")
+    monkeypatch.setattr(plug, "soap", lambda service, action, values: f"<BinaryState>{said}</BinaryState>")
     if on is None:
         with pytest.raises(control.DeviceError, match="did not say"):
             device.is_on()
