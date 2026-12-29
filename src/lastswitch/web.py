@@ -1,4 +1,4 @@
-"""A tiny local web page with on/off buttons. No scripts, no outside files.
+"""Two tiny local web pages: on/off buttons, and buttons for speakers. No scripts, no outside files.
 
 It listens on this computer only. Every button carries a secret made at start-up and
 the Host header is checked, so another website open in the same browser cannot press them.
@@ -6,6 +6,8 @@ the Host header is checked, so another website open in the same browser cannot p
 
 from __future__ import annotations
 
+import os
+import re
 import secrets
 import sys
 import threading
@@ -14,7 +16,12 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-from .control import Device, DeviceError, set_power, together
+from . import speaker
+from .control import Device, DeviceError, hostname, is_web_address, one_line, set_power, together
+from .music import MusicFile, kind_for
+from .speaker import Speaker
+
+_DONE = {"pause": "paused", "resume": "playing", "stop": "stopped"}
 
 _PAGE = """<!doctype html>
 <html lang="en">
@@ -22,22 +29,25 @@ _PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>My devices</title>
+<title>{title}</title>
 <style>
 :root {{ color-scheme: light dark; font: 1.125rem/1.5 system-ui, sans-serif; }}
 body {{ max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }}
 ul {{ list-style: none; padding: 0; }}
-li {{ border: 1px solid GrayText; border-radius: .75rem; padding: 1rem; margin: 1rem 0; }}
+li, section {{ border: 1px solid GrayText; border-radius: .75rem; padding: 1rem; margin: 1rem 0; }}
 h2 {{ margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }}
 p {{ margin: .25rem 0 .75rem; }}
-button {{ font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; cursor: pointer; }}
+button {{ font: inherit; padding: .5rem 1rem; margin: 0 .5rem .5rem 0; cursor: pointer; }}
+fieldset, legend {{ border: 0; margin: 0; padding: 0; }}
+.field {{ display: grid; justify-items: start; gap: .25rem; margin: 1rem 0; }}
+.field :is(input, select) {{ font: inherit; width: 100%; box-sizing: border-box; padding: .4rem; }}
 :focus-visible {{ outline: 3px solid; outline-offset: 3px; }}
 </style>
 </head>
 <body>
-<h1>My devices</h1>
+<h1>{title}</h1>
 <p role="status">{message}</p>
-<ul>{devices}</ul>
+{content}
 <form method="post" action="/search"><input type="hidden" name="token" value="{token}">
 <button>Search again</button></form>
 </body>
@@ -60,13 +70,19 @@ def _state(device: Device) -> str:
         return f"Not answering: {err}"
 
 
-class LocalPage:
-    def __init__(self, finder: Callable[[], list[Device]], port: int = 8770):
+class Page:
+    """What both pages share: one lock, one secret, one message, and buttons that only we can press."""
+
+    title = ""
+    nothing = ""
+
+    def __init__(self, finder: Callable[[], list], port: int):
         self._finder = finder
         self._lock = threading.Lock()  # small devices cope badly with several requests at once
         self.token = secrets.token_urlsafe(24)
         self.message = ""
-        self.devices: list[Device] = []
+        self.devices: list = []
+        self.actions: dict[str, Callable[[dict[str, list[str]]], None]] = {"/search": lambda form: self.search()}
         page = self
 
         class Handler(_Handler):
@@ -80,39 +96,247 @@ class LocalPage:
         with self._lock:
             try:
                 self.devices = self._finder()
-                self.message = "" if self.devices else "No devices found. Is it plugged in and on this Wi-Fi?"
+                self.message = "" if self.devices else self.nothing
             except (DeviceError, ValueError, OSError) as err:
                 self.message = str(err)
 
-    def switch(self, address: str, on: bool) -> None:
+    def device(self, address: str) -> object:
+        for device in self.devices:
+            if device.address == address:
+                return device
+        raise DeviceError("That device is no longer listed. Search again")
+
+    def html(self) -> str:
         with self._lock:
-            device = next((d for d in self.devices if d.address == address), None)
-            if device is None:
-                self.message = "That device is no longer listed. Search again."
-                return
+            return _PAGE.format(title=self.title, message=escape(self.message), content=self.content(),
+                                token=self.token)
+
+    def content(self) -> str:
+        raise NotImplementedError
+
+    def hidden(self, address: str = "") -> str:
+        """What every form carries: our secret, and which device it is for."""
+        return (f'<input type="hidden" name="token" value="{self.token}">'
+                + (f'<input type="hidden" name="address" value="{escape(address)}">' if address else ""))
+
+    def close(self) -> None:
+        self.server.server_close()
+
+
+class LocalPage(Page):
+    """On/off buttons."""
+
+    title = "My devices"
+    nothing = "No devices found. Is it plugged in and on this Wi-Fi?"
+
+    def __init__(self, finder: Callable[[], list[Device]], port: int = 8770):
+        super().__init__(finder, port)
+        self.actions["/switch"] = self._switch
+
+    def _switch(self, form: dict[str, list[str]]) -> None:
+        power = form.get("power", [""])[0]
+        if power not in ("on", "off"):
+            return
+        with self._lock:
             try:
-                self.message = set_power(device, on)
+                self.message = set_power(self.device(form.get("address", [""])[0]), power == "on")
             except DeviceError as err:
                 self.message = str(err)
 
-    def html(self) -> str:
+    def content(self) -> str:
         rows = []
+        for device, state in zip(self.devices, together(_state, self.devices), strict=True):
+            name = escape(device.name)
+            rows.append(
+                f"<li><h2>{name}</h2><p>{escape(state or 'Not answering')}</p>"
+                f'<form method="post" action="/switch">{self.hidden(device.address)}'
+                f'<button name="power" value="on" aria-label="Turn on {name}">Turn on</button>'
+                f'<button name="power" value="off" aria-label="Turn off {name}">Turn off</button></form></li>')
+        return f"<ul>{''.join(rows)}</ul>"
+
+
+class SpeakerPage(Page):
+    """Play, pause, stop and volume."""
+
+    title = "My speakers"
+    nothing = "No speakers found. Are they switched on and on this Wi-Fi? Searching again often helps."
+    STEP = 5  # how much one press of "Louder" changes, out of 100
+
+    def __init__(self, finder: Callable[[], list[Speaker]], port: int = 8771, songs: list[str] | None = None):
+        self.songs = songs or []
+        self._names = _short_names(self.songs)
+        self._chosen: list[str] = []  # so that the form comes back the way it was sent
+        self._song = self._radio = ""
+        self._leader: dict[str, str] = {}  # a speaker that plays along -> the speaker that leads
+        self._offered: dict[str, MusicFile] = {}  # leading speaker -> the file it is playing
+        super().__init__(finder, port)
+        self.actions.update({"/play": self._play, "/control": self._control})
+
+    # --- buttons ---
+
+    def _play(self, form: dict[str, list[str]]) -> None:
         with self._lock:
-            for device, state in zip(self.devices, together(_state, self.devices), strict=True):
-                state = state or "Not answering"
-                rows.append(
-                    f"<li><h2>{escape(device.name)}</h2><p>{escape(state)}</p>"
-                    '<form method="post" action="/switch">'
-                    f'<input type="hidden" name="token" value="{self.token}">'
-                    f'<input type="hidden" name="address" value="{escape(device.address)}">'
-                    f'<button name="power" value="on" aria-label="Turn on {escape(device.name)}">Turn on</button>'
-                    f'<button name="power" value="off" aria-label="Turn off {escape(device.name)}">Turn off'
-                    "</button></form></li>")
-            return _PAGE.format(message=escape(self.message), devices="".join(rows), token=self.token)
+            self._chosen = form.get("speaker", [])
+            self._song, self._radio = form.get("song", [""])[0], form.get("radio", [""])[0].strip()
+            try:
+                speakers = [self.device(address) for address in dict.fromkeys(self._chosen)]
+                if not speakers:
+                    raise DeviceError("Choose at least one speaker")
+                for one in speakers:
+                    one.check_same()
+                names = " and ".join(s.name for s in speakers)
+                if form.get("what") == ["radio"]:
+                    if not is_web_address(self._radio):
+                        raise DeviceError("That is not a proper web address. It should start with http://")
+                    speaker.play(speakers, self._radio, "Radio")
+                    self._withdraw(speakers)
+                    self.message = f"{names}: playing the radio."
+                else:
+                    self.message = f"{names}: playing {self._play_song(speakers)}."
+                self._ungroup(speakers)
+                self._leader.update({one.address: speakers[0].address for one in speakers[1:]})
+            except (DeviceError, OSError) as err:
+                self.message = str(err)
+
+    def _play_song(self, speakers: list[Speaker]) -> str:
+        if not re.fullmatch(r"\d{1,4}", self._song, re.ASCII) or int(self._song) >= len(self.songs):
+            raise DeviceError("Choose a song")
+        path = self.songs[int(self._song)]
+        kind = kind_for(path, speakers[0].accepts())
+        title = os.path.splitext(os.path.basename(path))[0]
+        music = MusicFile(path, kind, [hostname(s.address) for s in speakers])
+        music.__enter__()
+        try:
+            speaker.play(speakers, music.url, title, kind)
+        except BaseException:
+            music.__exit__()
+            raise
+        self._withdraw(speakers)
+        self._offered[speakers[0].address] = music
+        threading.Thread(target=self._after, args=(speakers[0], music), daemon=True).start()
+        return one_line(title)
+
+    def _ungroup(self, speakers: list[Speaker]) -> None:
+        changed = {one.address for one in speakers}
+        self._leader = {follower: leader for follower, leader in self._leader.items()
+                        if not {follower, leader} & changed}
+
+    def _withdraw(self, speakers: list[Speaker]) -> None:
+        """Stop offering the files these speakers were playing before."""
+        for one in speakers:
+            if old := self._offered.pop(one.address, None):
+                old.__exit__()
+
+    def _after(self, leader: Speaker, music: MusicFile) -> None:
+        """When the song has ended, its file is no longer offered."""
+        try:
+            speaker.wait_for_the_end(leader, lambda: self._offered.get(leader.address) is music)
+        except DeviceError:
+            pass
+        with self._lock:
+            if self._offered.get(leader.address) is music:
+                self._withdraw([leader])
+                try:
+                    leader.leave_group()
+                except DeviceError:
+                    pass
+
+    def _control(self, form: dict[str, list[str]]) -> None:
+        what = form.get("what", [""])[0]
+        with self._lock:
+            try:
+                one = self.device(form.get("address", [""])[0])
+                one.check_same()
+                if what in ("quieter", "louder"):
+                    step = self.STEP if what == "louder" else -self.STEP
+                    one.set_volume(max(0, min(100, one.volume() + step)))
+                    self.message = ""
+                elif what in _DONE:
+                    {"pause": one.pause, "resume": one.resume, "stop": one.stop}[what]()
+                    self.message = f"{one.name}: {_DONE[what]}."
+                    if what == "stop":
+                        self._withdraw([one])
+                        self._ungroup([one])
+            except DeviceError as err:
+                self.message = str(err)
+
+    def close(self) -> None:
+        super().close()
+        with self._lock:
+            for one in self.devices:
+                if one.address in self._offered:  # it could not get the rest of the song anyway
+                    try:
+                        one.stop()
+                    except DeviceError:
+                        pass
+                    self._withdraw([one])
+
+    # --- the page ---
+
+    def content(self) -> str:
+        if not self.devices:
+            return ""
+        rows = []
+        states = [state or "Not answering" for state in together(_speaker_state, self.devices)]
+        busy = {one.address: one.name for one, state in zip(self.devices, states, strict=True)
+                if state.startswith(("Playing", "Paused"))}
+        for n, (one, state) in enumerate(zip(self.devices, states, strict=True)):
+            if (leader := busy.get(self._leader.get(one.address, ""))) and state.startswith("Stopped"):
+                # We cannot be sure what a real speaker says while it plays along, so say what we asked for.
+                state = f"Together with {leader}: pause and stop it there" + state.removeprefix("Stopped")
+            name = escape(one.name)
+            buttons = "".join(f'<button name="what" value="{what}" aria-label="{text} {name}">{text}</button>'
+                              for what, text in (("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop"),
+                                                 ("quieter", "Quieter"), ("louder", "Louder")))
+            rows.append(f'<li><h2 id="s{n}">{name}</h2><p>{escape(state)}</p>'
+                        f'<form method="post" action="/control" aria-labelledby="s{n}">'
+                        f"{self.hidden(one.address)}{buttons}</form></li>")
+        return self._play_form() + f"<ul>{''.join(rows)}</ul>"
+
+    def _play_form(self) -> str:
+        if len(self.devices) == 1:
+            where = f'<input type="hidden" name="speaker" value="{escape(self.devices[0].address)}">'
+        else:
+            where = "<fieldset><legend>Where to play</legend>" + "".join(
+                f'<div><input type="checkbox" id="c{n}" name="speaker" value="{escape(one.address)}"'
+                f'{" checked" if one.address in self._chosen else ""}> '
+                f'<label for="c{n}">{escape(one.name)}</label></div>'
+                for n, one in enumerate(self.devices)) + "</fieldset>"
+        songs = ""
+        if self.songs:
+            options = "".join(
+                f'<option value="{n}"{" selected" if str(n) == self._song else ""}>{escape(name)}</option>'
+                for n, name in enumerate(self._names))
+            songs = ('<p class="field"><label for="song">Song</label>'
+                     f'<select id="song" name="song">{options}</select>'
+                     '<button name="what" value="song">Play song</button></p>')
+        return (f'<section><h2 id="play">Play music</h2><form method="post" action="/play" aria-labelledby="play">'
+                f"{self.hidden()}{where}"
+                '<p class="field"><label for="radio">Internet radio address (http://...)</label>'
+                f'<input id="radio" name="radio" inputmode="url" autocapitalize="none" autocorrect="off" '
+                f'spellcheck="false" value="{escape(self._radio)}">'
+                '<button name="what" value="radio">Play radio</button></p>'  # first, so that Enter here plays it
+                f"{songs}</form></section>")
+
+
+def _short_names(songs: list[str]) -> list[str]:
+    """Names for the list, without the part of the path that they all share."""
+    if not songs:
+        return []
+    shared = os.path.commonpath([os.path.dirname(s) for s in songs])
+    return [one_line(os.path.splitext(os.path.relpath(s, shared))[0]) for s in songs]
+
+
+def _speaker_state(one: Speaker) -> str:
+    try:
+        text = one.status()
+        return text[0].upper() + text[1:]
+    except DeviceError as err:
+        return f"Not answering: {err}"
 
 
 class _Handler(BaseHTTPRequestHandler):
-    owner: LocalPage
+    owner: Page
     timeout = 10  # seconds of silence before a connection is dropped
 
     def _allowed(self) -> bool:
@@ -138,16 +362,17 @@ class _Handler(BaseHTTPRequestHandler):
             size = -1
         if not 0 <= size <= 10_000:
             return self._send(400, "Bad request")
-        form = {k: v[0] for k, v in parse_qs(self.rfile.read(size).decode("utf-8", "replace")).items()}
+        try:
+            form = parse_qs(self.rfile.read(size).decode("utf-8", "replace"), max_num_fields=100)
+        except ValueError:
+            return self._send(400, "Bad request")
         if not secrets.compare_digest(
-                form.get("token", "").encode(), self.owner.token.encode()):
+                form.get("token", [""])[0].encode(), self.owner.token.encode()):
             return self._send(403, "Not allowed. Open the page again.")
-        if self.path == "/search":
-            self.owner.search()
-        elif self.path == "/switch" and form.get("power") in ("on", "off"):
-            self.owner.switch(form.get("address", ""), form["power"] == "on")
-        else:
+        action = self.owner.actions.get(self.path)
+        if action is None:
             return self._send(404, "Not found")
+        action(form)
         self.send_response(303)
         self.send_header("Location", "/")
         self.send_header("Content-Length", "0")

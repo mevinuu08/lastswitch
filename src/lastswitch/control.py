@@ -102,7 +102,7 @@ def request(method: str, url: str, body: str | None = None,
     return reply.status, data
 
 
-def together(work: Callable, items: list) -> list:
+def together(work: Callable, items: list, patience: float | None = None) -> list:
     """Do the same for several devices at once. Whoever is not ready in time gives None,
     and is left behind: one bad device must not hold up the others, or the end of the program."""
     results = [None] * len(items)
@@ -111,7 +111,7 @@ def together(work: Callable, items: list) -> list:
         results[n] = work(items[n])
 
     threads = [threading.Thread(target=run, args=(n,), daemon=True) for n in range(len(items))]
-    end = time.monotonic() + PATIENCE
+    end = time.monotonic() + (PATIENCE if patience is None else patience)
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -221,6 +221,15 @@ def describe(address: str) -> ET.Element:
     return root
 
 
+def still_there(name: str, device_id: str, address: str) -> None:
+    """Routers hand out addresses again: make sure this is still the device we found."""
+    status, data = request("GET", address)
+    root = _xml(data, "the device's description") if status == 200 else None
+    device = next(iter(_all(root, "device")), None) if root is not None else None
+    if device is None or (_text(device, "UDN") or address) != device_id:
+        raise DeviceError(f"another device now answers at the address of {name}. Search again")
+
+
 def open_service(address: str, element: ET.Element) -> Service | None:
     """Read what a service can do. None if it points somewhere else or makes no sense."""
     kind = _text(element, "serviceType")
@@ -295,12 +304,7 @@ class UpnpDevice:
         raise DeviceError(f"{self.name} did not say whether it is on or off (it said \"{one_line(value)[:40]}\")")
 
     def check_same(self) -> None:
-        """Routers hand out addresses again: make sure this is still the device we found."""
-        status, data = request("GET", self.address)
-        root = _xml(data, "the device's description") if status == 200 else None
-        device = next(iter(_all(root, "device")), None) if root is not None else None
-        if device is None or (_text(device, "UDN") or self.address) != self.id:
-            raise DeviceError(f"another device now answers at the address of {self.name}. Search again")
+        still_there(self.name, self.id, self.address)
 
     def _send_power(self, on: bool) -> None:
         self._call(self.switch["set"], {self.switch["argument"]: self.switch["on" if on else "off"]})
@@ -392,6 +396,10 @@ def hostname(url: str) -> str:
         return urlsplit(url).hostname or ""
     except ValueError:
         return ""
+
+
+def is_web_address(text: str) -> bool:
+    return bool(re.fullmatch(r"(?i)https?://[!-~]{1,2000}", text) and hostname(text))
 
 
 def not_this_computer(host: str, interface: str | None) -> None:

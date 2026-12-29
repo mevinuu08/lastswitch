@@ -27,11 +27,15 @@ One owner reports that Jongo speakers only work with 2.4 GHz Wi-Fi.
 | `speaker play http://...` | Plays an internet radio stream. The speaker goes on by itself. |
 | `speaker pause`, `resume`, `stop` | As they say. |
 | `speaker volume 30` | 0 to 100. |
+| `speaker web my-music-folder` | Opens a page with buttons. The folder is optional; without it you get radio only. |
 
 Put `python3 lastswitch.py` before each (`py lastswitch.py` on Windows).
 
 - `--device "Kitchen"` picks a speaker by name. Repeat it to play on several together; the first one leads.
 - `--everywhere` means all speakers that are found.
+- After the first search, commands no longer search for a day. `speaker find` and `--everywhere` always do. If you
+  add a speaker, run `speaker find` once.
+- On the page, songs from this computer play as long as LastSwitch keeps running. Closing it with Ctrl+C stops them.
 - For radio, use the address of the *stream*, not of the station's web page. Old speakers often cannot open
   `https://` addresses.
 
@@ -47,6 +51,12 @@ Put `python3 lastswitch.py` before each (`py lastswitch.py` on Windows).
 A speaker fetches its music itself. So while a file plays, your computer offers that one file, at a secret address,
 only to the chosen speakers. Nothing else can be fetched, and it ends with the music. The file's name is sent to the
 speaker as the title.
+
+## What is remembered
+
+Only the id and home address of each device found, for one day, in a file on your computer that only you can read:
+`~/.cache/lastswitch` (Linux), `~/Library/Caches/lastswitch` (Mac) or `%LOCALAPPDATA%\lastswitch` (Windows). You can
+delete it at any time.
 
 ## Where this comes from
 

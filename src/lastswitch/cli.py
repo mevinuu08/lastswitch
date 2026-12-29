@@ -9,11 +9,12 @@ import re
 import sys
 import time
 
-from . import __version__, control, profile, speaker
+from . import __version__, control, memory, profile, speaker
 from .appfile import AppFileError
 from .control import one_line
-from .music import MusicFile, kind_for
+from .music import MusicFile, kind_for, music_in
 from .scan import Report, scan
+from .web import LocalPage, Page, SpeakerPage
 
 _KINDS = {
     "upnp_service": "Home-network services", "upnp_device": "Home-network device types",
@@ -137,10 +138,18 @@ def _load(args: argparse.Namespace) -> dict:
     return loaded
 
 
-def _find(args: argparse.Namespace) -> list[control.Device]:
+def _find(args: argparse.Namespace, remembered: bool = False) -> list[control.Device]:
+    """Search; or, with remembered=True, the devices of the last search if they are all still there."""
     loaded = _load(args)
     interface = "127.0.0.1" if args.this_computer else args.interface
-    return control.find(loaded, args.address, interface, args.seconds)
+    if args.address or loaded["route"] == "http":
+        return [] if remembered else control.find(loaded, args.address, interface, args.seconds)
+    key = memory.key("upnp", loaded["search"], loaded["switch"], interface)
+    if remembered:
+        return memory.recall(key, lambda address: control.find(loaded, address, interface)[0])
+    found = control.find(loaded, None, interface, args.seconds)
+    memory.keep(key, found)
+    return found
 
 
 def _state(device: control.Device) -> str:
@@ -162,9 +171,10 @@ def _list(args: argparse.Namespace) -> int:
 
 
 def _switch(args: argparse.Namespace) -> int:
-    devices = _find(args)
-    if args.device:
-        devices = [d for d in devices if args.device in (d.name, d.id, d.address)]
+    def wanted(devices: list[control.Device]) -> list[control.Device]:
+        return [d for d in devices if not args.device or args.device in (d.name, d.id, d.address)]
+
+    devices = wanted(_find(args, remembered=True)) or wanted(_find(args))
     if not devices:
         _say("No matching device found.")
         return 1
@@ -181,27 +191,38 @@ def _switch(args: argparse.Namespace) -> int:
 
 
 def _web(args: argparse.Namespace) -> int:
-    from .web import LocalPage
     _load(args)  # report mistakes, and ask what must be asked, before starting
-    page = LocalPage(lambda: _find(args), args.port)
-    _say(f"Open http://127.0.0.1:{page.port}/ in your browser. Press Ctrl+C to stop.")
-    try:
-        page.server.serve_forever()
-    except KeyboardInterrupt:
-        page.server.server_close()
-    return 0
+    return _serve(LocalPage(lambda: _find(args), args.port))
 
 
 # --- speakers ---------------------------------------------------------------------------
 
 _DONE = {"pause": "paused", "resume": "playing", "stop": "stopped"}
-LOOK_AGAIN = 2.0  # seconds between looks while a song plays
+
+
+def _find_speakers(args: argparse.Namespace, remembered: bool = False) -> list[speaker.Speaker]:
+    interface = "127.0.0.1" if args.this_computer else args.interface
+    if args.address:
+        return [] if remembered else speaker.find_speakers(args.address, interface)
+    key = memory.key("speaker", args.any_maker, interface)
+    if remembered:
+        return memory.recall(key, lambda address: speaker.find_speakers(address, interface)[0])
+    found = speaker.find_speakers(None, interface, args.seconds, args.any_maker)
+    memory.keep(key, found)
+    return found
 
 
 def _speakers(args: argparse.Namespace) -> list[speaker.Speaker]:
     """The speakers the person means. The first one leads if there are several."""
-    interface = "127.0.0.1" if args.this_computer else args.interface
-    found = speaker.find_speakers(args.address, interface, args.seconds, args.any_maker)
+    if args.what != "find" and not args.everywhere and (known := _find_speakers(args, remembered=True)):
+        try:
+            return _choose(args, known)
+        except control.DeviceError:
+            pass  # perhaps a new speaker is meant, so look properly
+    return _choose(args, _find_speakers(args))
+
+
+def _choose(args: argparse.Namespace, found: list[speaker.Speaker]) -> list[speaker.Speaker]:
     if not found:
         raise control.DeviceError("no speaker was found. Check that it is switched on and on the same Wi-Fi as "
                                   "this computer. Speakers do not always answer, so try again too")
@@ -225,7 +246,7 @@ def _speakers(args: argparse.Namespace) -> list[speaker.Speaker]:
 
 def _play(args: argparse.Namespace) -> int:
     if re.match(r"(?i)https?://", args.music):
-        if not re.fullmatch(r"[!-~]{1,2000}", args.music) or not control.hostname(args.music):
+        if not control.is_web_address(args.music):
             raise control.DeviceError("that is not a proper web address")
     elif not os.path.isfile(args.music):
         raise control.DeviceError(f"there is no file called {args.music}")
@@ -248,7 +269,7 @@ def _play(args: argparse.Namespace) -> int:
         try:
             speaker.play(speakers, music.url, title, kind)
             _say(f"{names}: playing {title}. Keep this window open. Press Ctrl+C to stop.")
-            _until_the_end(speakers[0])
+            speaker.wait_for_the_end(speakers[0])
         except KeyboardInterrupt:
             speakers[0].stop()
             _say("Stopped.")
@@ -258,23 +279,25 @@ def _play(args: argparse.Namespace) -> int:
     return 0
 
 
-def _until_the_end(leader: speaker.Speaker) -> None:
-    silent = 0
-    while True:
-        time.sleep(LOOK_AGAIN)
-        try:
-            if leader.state()[0] in ("STOPPED", "NO_MEDIA_PRESENT"):
-                return
-            silent = 0
-        except control.DeviceError:
-            silent += 1  # Wi-Fi hiccups are normal
-            if silent == 5:
-                raise
+def _serve(page: Page) -> int:
+    _say(f"Open http://127.0.0.1:{page.port}/ in your browser. Press Ctrl+C to stop.")
+    try:
+        page.server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        page.close()
+    return 0
 
 
 def _speaker(args: argparse.Namespace) -> int:
     if args.what == "play":
         return _play(args)
+    if args.what == "web":
+        songs = music_in(args.folder) if args.folder else []
+        if args.folder and not songs:
+            raise control.DeviceError(f"there is no music in {args.folder}")
+        return _serve(SpeakerPage(lambda: _find_speakers(args), args.port, songs))
     speakers = _speakers(args)
     if args.what in ("find", "status"):
         for one, state in zip(speakers, control.together(_speaker_status, speakers), strict=True):
@@ -360,6 +383,10 @@ def _add_speaker(commands: argparse._SubParsersAction) -> None:
         if name == "volume":
             a.add_argument("level", type=int, help="0 to 100")
         a.set_defaults(run=_speaker)
+    a = actions.add_parser("web", parents=[options], help="a small page with buttons for your speakers")
+    a.add_argument("folder", nargs="?", help="a folder with music to choose from")
+    a.add_argument("--port", type=int, default=8771)
+    a.set_defaults(run=_speaker)
 
 
 def build_parser() -> argparse.ArgumentParser:

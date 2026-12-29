@@ -76,6 +76,9 @@ python3 lastswitch.py off my-device.json
 
 Prefer buttons? `python3 lastswitch.py web my-device.json` opens a small page that only this computer can reach.
 
+After the first search, commands are quick: for a day, LastSwitch remembers where your devices were, and checks
+that each is still the same one before using it. `find` always searches again. Bought a second device? Run `find` once.
+
 Your computer and the device must be on the same Wi-Fi. If the search finds nothing but you know the device's
 address, add for example `--address http://192.168.1.50:49153/setup.xml`.
 
@@ -99,6 +102,9 @@ python3 lastswitch.py speaker volume 30
 There is also `pause`, `resume`, `stop` and `status`. `play` also takes the web address of an internet radio
 stream. With several speakers, add `--device "Kitchen"`; repeat it to let several play together (experimental).
 [More about speakers](docs/speakers.md), including how to get a Jongo onto your Wi-Fi without the app.
+
+Prefer buttons? `python3 lastswitch.py speaker web my-music-folder` opens a small page that only this computer can
+reach, with your songs, a box for radio addresses, and buttons for each speaker.
 
 No speaker at hand? Run `python3 lastswitch.py simulate --speaker`, and add `--this-computer` to the commands above.
 
@@ -125,7 +131,7 @@ are sent, so read it first.
   Wemo plugs, and the independent [pywemo](https://github.com/pywemo/pywemo) library can control it. That is
   good evidence, not proof.
 - **Only on and off** for plugs and lights. No dimming, colours, heating, timers or energy use.
-- **One song at a time** on speakers, and no buttons for them on the web page yet.
+- **One song at a time** on speakers.
 - **Automatic profiles only for UPnP devices** (the method Wemo uses). For devices with plain web addresses you
   [fill in the profile by hand](docs/profiles.md). Bluetooth, MQTT and private protocols are detected but cannot
   be controlled.

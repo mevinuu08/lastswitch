@@ -2,6 +2,7 @@ import socket
 
 import pytest
 
+from lastswitch import memory
 from lastswitch.simulator import SimulatedPlug
 
 WEMO = {
@@ -9,6 +10,12 @@ WEMO = {
     "switch": {"service": "urn:Belkin:service:basicevent:1", "get": "GetBinaryState",
                "set": "SetBinaryState", "argument": "BinaryState", "on": "1", "off": "0"},
 }
+
+
+@pytest.fixture(autouse=True)
+def own_memory(tmp_path, monkeypatch):
+    """Tests never touch what the tool remembers for the person running them."""
+    monkeypatch.setattr(memory, "_file", lambda: tmp_path / "memory" / "seen.json")
 
 
 @pytest.fixture

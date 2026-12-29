@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
@@ -34,6 +35,7 @@ from .control import (
     open_service,
     search,
     soap,
+    still_there,
     together,
 )
 
@@ -42,6 +44,7 @@ PURE = "urn:schemas-pure-com:service:"
 _WANTED = re.compile(r"urn:(?:schemas-upnp-org:service:(AVTransport|RenderingControl|ConnectionManager)"
                      r"|schemas-pure-com:service:(SessionManagement)):\d+")
 START = 15.0  # longest wait for the music to begin
+LOOK_AGAIN = 2.0  # seconds between looks while a song plays
 _IDLE = ("STOPPED", "NO_MEDIA_PRESENT")
 _WORDS = {"PLAYING": "playing", "PAUSED_PLAYBACK": "paused", "STOPPED": "stopped",
           "NO_MEDIA_PRESENT": "stopped", "TRANSITIONING": "getting ready"}
@@ -91,6 +94,9 @@ class Speaker:
         return self._send("SessionManagement", action, dict(zip(names, values, strict=True)))
 
     # --- one speaker ---
+
+    def check_same(self) -> None:
+        still_there(self.name, self.id, self.address)
 
     def state(self) -> tuple[str, str]:
         answer = self._call("AVTransport", "GetTransportInfo")
@@ -226,6 +232,23 @@ def _wait_for_music(speaker: Speaker) -> None:
             return
         time.sleep(0.3)
     raise DeviceError(f"{speaker.name} accepted the music but did not start playing")
+
+
+def wait_for_the_end(speaker: Speaker, wanted: Callable[[], bool] = lambda: True) -> None:
+    """Return when the music has stopped, whoever stopped it, or when nobody wants to know any more."""
+    silent = 0
+    while True:
+        time.sleep(LOOK_AGAIN)
+        if not wanted():
+            return
+        try:
+            if speaker.state()[0] in _IDLE:
+                return
+            silent = 0
+        except DeviceError:
+            silent += 1  # Wi-Fi hiccups are normal
+            if silent == 5:
+                raise
 
 
 def open_speaker(address: str) -> Speaker:

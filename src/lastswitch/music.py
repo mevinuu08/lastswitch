@@ -28,6 +28,8 @@ KINDS = {
     ".wma": ("audio/x-ms-wma", "audio/wma"),
 }
 
+MAX_SONGS = 1000
+
 
 def kind_for(path: str, accepted: set[str]) -> str:
     """The name for this file that the speaker understands."""
@@ -44,6 +46,20 @@ def kind_for(path: str, accepted: set[str]) -> str:
     can = [k[1:] for k, others in KINDS.items() if accepted & set(others)]
     raise DeviceError(f"the speaker does not play {ending[1:]} files"
                       + (f" (it plays {', '.join(can)})" if can else ""))
+
+
+def music_in(folder: str) -> list[str]:
+    """The music files in a folder and the folders inside it."""
+    if not os.path.isdir(folder):
+        raise DeviceError(f"there is no folder called {folder}")
+    found: list[str] = []
+    for place, folders, files in os.walk(folder):
+        folders.sort()
+        found += [os.path.join(place, name) for name in sorted(files)
+                  if os.path.splitext(name)[1].lower() in KINDS and not name.startswith(".")]
+        if len(found) >= MAX_SONGS:
+            break
+    return found[:MAX_SONGS]
 
 
 class _Server(ThreadingHTTPServer):
