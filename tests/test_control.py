@@ -6,9 +6,9 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from device_reviver import control, profile
-from device_reviver.simulator import SimulatedPlug
-from device_reviver.web import LocalPage
+from lastswitch import control, profile
+from lastswitch.simulator import SimulatedPlug
+from lastswitch.web import LocalPage
 
 
 def find(wemo, port):

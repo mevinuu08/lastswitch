@@ -1,4 +1,4 @@
-"""The `reviver` command."""
+"""The `lastswitch` command."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def _scan(args: argparse.Namespace) -> int:
         if made.get("todo"):
             _say(f"It is not complete: {made['todo']}")
         else:
-            _say(f"Next: reviver find {args.profile}")
+            _say(f"Next: lastswitch find {args.profile}")
     return 0
 
 
@@ -157,7 +157,7 @@ def _simulate(args: argparse.Namespace) -> int:
     from .simulator import SimulatedPlug
     with SimulatedPlug(port=args.port) as plug:
         _say(f"A pretend Wemo plug is running on this computer at {plug.location}")
-        _say("In another window: reviver find PROFILE --this-computer")
+        _say("In another window: lastswitch find PROFILE --this-computer")
         _say("Press Ctrl+C to stop.")
         was = None
         try:
@@ -172,8 +172,8 @@ def _simulate(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="reviver", description="Keep using smart home devices after the maker shuts down its servers.")
-    parser.add_argument("--version", action="version", version=f"device-reviver {__version__}")
+        prog="lastswitch", description="Keep using smart home devices after the maker shuts down its servers.")
+    parser.add_argument("--version", action="version", version=f"lastswitch {__version__}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     p = commands.add_parser("scan", help="can this app's device be saved?")

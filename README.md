@@ -1,10 +1,10 @@
-# Device Reviver
+# LastSwitch
 
 **Did the company behind your smart plug, light or speaker switch off its servers? This tool helps you find
 out whether the device can still be used at home, and lets you switch it on and off yourself.**
 
 Many smart devices listen on your home Wi-Fi. They only *seem* dead because the maker's app insists on the
-maker's servers. The old app usually still contains the words the device understands. Device Reviver reads
+maker's servers. The old app usually still contains the words the device understands. LastSwitch reads
 the app, finds those words, and uses them.
 
 It is free, collects nothing, needs no account, and never sends anything to the internet.
@@ -18,13 +18,14 @@ It is free, collects nothing, needs no account, and never sends anything to the 
 - The device's old Android app, as an `.apk` or `.xapk` file. If the app is still on your phone, a "backup APK"
   app can save it. This project does not provide or link to company apps.
 
-There is nothing to install. Download this folder, open a terminal in it, and use the commands below. (On
-Windows, type `py` instead of `python3`.)
+There is nothing to install. [Download the ZIP](https://github.com/mevinuu08/lastswitch/archive/refs/heads/main.zip),
+unpack it, open a terminal in that folder, and use the commands below. (On Windows, type `py` instead of
+`python3`.)
 
 ## 1. Can my device be saved?
 
 ```
-python3 reviver.py scan my-old-app.apk
+python3 lastswitch.py scan my-old-app.apk
 ```
 
 You get one of four answers, the reasons, and where in the app each clue was found:
@@ -43,13 +44,13 @@ The answer comes from reading the app. It is not a promise about your device. Th
 Start a pretend plug in one window:
 
 ```
-python3 reviver.py simulate
+python3 lastswitch.py simulate
 ```
 
 In a second window, switch it on:
 
 ```
-python3 reviver.py on examples/wemo-plug.json --this-computer
+python3 lastswitch.py on examples/wemo-plug.json --this-computer
 ```
 
 ## 3. Use a real device
@@ -57,22 +58,22 @@ python3 reviver.py on examples/wemo-plug.json --this-computer
 If the answer was "likely yes", save what was learned as a *profile*, then look for your device:
 
 ```
-python3 reviver.py scan my-old-app.apk --profile my-device.json
+python3 lastswitch.py scan my-old-app.apk --profile my-device.json
 ```
 ```
-python3 reviver.py find my-device.json
+python3 lastswitch.py find my-device.json
 ```
 
 `find` only looks. These change something:
 
 ```
-python3 reviver.py on my-device.json
+python3 lastswitch.py on my-device.json
 ```
 ```
-python3 reviver.py off my-device.json
+python3 lastswitch.py off my-device.json
 ```
 
-Prefer buttons? `python3 reviver.py web my-device.json` opens a small page that only this computer can reach.
+Prefer buttons? `python3 lastswitch.py web my-device.json` opens a small page that only this computer can reach.
 
 Your computer and the device must be on the same Wi-Fi. If the search finds nothing but you know the device's
 address, add for example `--address http://192.168.1.50:49153/setup.xml`.
@@ -112,8 +113,8 @@ Wemo is here because the right answers are known, so the method can be checked.
 ## For developers
 
 - [How it decides](docs/how-it-decides.md) · [Profiles](docs/profiles.md) · [Apps tested](docs/tested-apps.md)
-- No dependencies beyond Python itself. `pip install .` gives you a `reviver` command.
-- `reviver scan app.apk --json report.json` writes everything for other programs.
+- No dependencies beyond Python itself. `pip install .` gives you a `lastswitch` command.
+- `lastswitch scan app.apk --json report.json` writes everything for other programs.
 - Tests: `pip install '.[test]'`, then `pytest`. They stay on your own computer.
 
 ## Thanks

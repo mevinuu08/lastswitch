@@ -6,12 +6,12 @@ import zipfile
 import pytest
 from fakeapp import ACME_LAMP, LOOKUP, make_app, make_dex
 
-from device_reviver import profile
-from device_reviver.appfile import AppFileError
-from device_reviver.cli import main
-from device_reviver.dex import Dex
-from device_reviver.scan import scan
-from device_reviver.verdict import CLOUD, LIKELY, LOCKED, UNKNOWN
+from lastswitch import profile
+from lastswitch.appfile import AppFileError
+from lastswitch.cli import main
+from lastswitch.dex import Dex
+from lastswitch.scan import scan
+from lastswitch.verdict import CLOUD, LIKELY, LOCKED, UNKNOWN
 
 WIFI = ("android.permission.CHANGE_WIFI_STATE",)
 

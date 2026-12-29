@@ -1,8 +1,8 @@
 """Checks against things this project did not write. All optional.
 
   * the real pywemo library controls our pretend plug        (pip install pywemo)
-  * our controller reads replies recorded from real plugs    (REVIVER_PYWEMO_SOURCE=folder of pywemo's source)
-  * the scanner reads real apps                              (REVIVER_APPS=folder, see docs/tested-apps.md)
+  * our controller reads replies recorded from real plugs    (LASTSWITCH_PYWEMO_SOURCE=folder of pywemo's source)
+  * the scanner reads real apps                              (LASTSWITCH_APPS=folder, see docs/tested-apps.md)
 """
 
 import os
@@ -13,10 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from device_reviver import control
-from device_reviver.profile import from_report
-from device_reviver.scan import scan
-from device_reviver.verdict import LIKELY, UNKNOWN
+from lastswitch import control
+from lastswitch.profile import from_report
+from lastswitch.scan import scan
+from lastswitch.verdict import LIKELY, UNKNOWN
 
 
 def test_pywemo_controls_the_pretend_plug(plug, ssdp_port, monkeypatch):
@@ -37,13 +37,13 @@ def test_pywemo_controls_the_pretend_plug(plug, ssdp_port, monkeypatch):
 
 
 def _recordings():
-    source = os.environ.get("REVIVER_PYWEMO_SOURCE")
+    source = os.environ.get("LASTSWITCH_PYWEMO_SOURCE")
     if not source:
         return []
     return sorted((Path(source) / "tests/vcr/tests.ouimeaux_device.test_switch").glob("*PVT*.yaml"))
 
 
-@pytest.mark.skipif(not _recordings(), reason="set REVIVER_PYWEMO_SOURCE")
+@pytest.mark.skipif(not _recordings(), reason="set LASTSWITCH_PYWEMO_SOURCE")
 @pytest.mark.parametrize("recording", _recordings(), ids=lambda p: p.stem)
 def test_descriptions_recorded_from_real_plugs(wemo, recording):
     yaml = pytest.importorskip("yaml")
@@ -74,9 +74,9 @@ def test_descriptions_recorded_from_real_plugs(wemo, recording):
 
 
 def _app(pattern):
-    found = sorted(Path(os.environ.get("REVIVER_APPS", "/nonexistent")).glob(pattern))
+    found = sorted(Path(os.environ.get("LASTSWITCH_APPS", "/nonexistent")).glob(pattern))
     if not found:
-        pytest.skip(f"set REVIVER_APPS to a folder with {pattern}")
+        pytest.skip(f"set LASTSWITCH_APPS to a folder with {pattern}")
     return str(found[0])
 
 

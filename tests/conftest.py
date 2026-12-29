@@ -2,7 +2,7 @@ import socket
 
 import pytest
 
-from device_reviver.simulator import SimulatedPlug
+from lastswitch.simulator import SimulatedPlug
 
 WEMO = {
     "format": 1, "name": "Wemo plug", "route": "upnp", "search": ["urn:Belkin:service:basicevent:1"],

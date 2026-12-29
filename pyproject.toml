@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "device-reviver"
+name = "lastswitch"
 description = "Keep using smart home devices after the maker shuts down its servers."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,14 +14,17 @@ dependencies = []
 [project.optional-dependencies]
 test = ["pytest", "pywemo"]
 
+[project.urls]
+Homepage = "https://github.com/mevinuu08/lastswitch"
+
 [project.scripts]
-reviver = "device_reviver.cli:main"
+lastswitch = "lastswitch.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.dynamic]
-version = { attr = "device_reviver.__version__" }
+version = { attr = "lastswitch.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

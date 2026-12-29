@@ -40,7 +40,7 @@ _SETUP = """<?xml version="1.0"?>
     <UDN>uuid:Socket-1_0-{serial}</UDN>
     <UPC>123456789</UPC>
     <macAddress>001122334455</macAddress>
-    <firmwareVersion>SIMULATED_BY_DEVICE_REVIVER</firmwareVersion>
+    <firmwareVersion>SIMULATED_BY_LASTSWITCH</firmwareVersion>
     <binaryState>{state}</binaryState>
     <serviceList>
       <service>

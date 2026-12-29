@@ -32,7 +32,7 @@ class Report:
     def to_dict(self) -> dict:
         v = self.verdict
         return {
-            "tool": f"device-reviver {__version__}",
+            "tool": f"lastswitch {__version__}",
             "format": 1,
             "app": {"file": self.file, "sha256": self.sha256, "package": self.app.package,
                     "version": self.app.version_name, "build": self.app.version_code},

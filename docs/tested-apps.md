@@ -38,5 +38,5 @@ CamScanner also shows hints, because it really does look for other computers on 
 Put the apps in a folder (keeping the `package-version.apk` names) and run:
 
 ```
-REVIVER_APPS=/path/to/apps REVIVER_PYWEMO_SOURCE=/path/to/pywemo pytest
+LASTSWITCH_APPS=/path/to/apps LASTSWITCH_PYWEMO_SOURCE=/path/to/pywemo pytest
 ```

@@ -6,7 +6,7 @@
    Each clue keeps its file, class and method, and what function the text is handed to.
 3. **Sort out who wrote it.** Clues that only occur in well-known libraries (ads, casting to TVs, crash
    reports) are kept in the full report but do not count.
-4. **Decide**, by fixed rules in [`verdict.py`](../src/device_reviver/verdict.py):
+4. **Decide**, by fixed rules in [`verdict.py`](../src/lastswitch/verdict.py):
 
 | Answer | All of this is needed |
 |---|---|
