@@ -44,8 +44,23 @@ def read_members(path: str, skipped: list[str]) -> Iterator[Member]:
     try:
         with zipfile.ZipFile(path) as archive:
             yield from _walk(archive, "", 0, _Budget(), skipped)
-    except zipfile.BadZipFile as err:
+    except (zipfile.BadZipFile, NotImplementedError, ValueError) as err:
+        if isinstance(err, AppFileError):
+            raise
         raise AppFileError("this is not a readable .apk or .xapk file") from err
+
+
+def _read(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """Unpack in small steps, so an entry that lies about its size cannot fill the memory.
+
+    Android itself only allows these two methods, and only they can be unpacked in steps."""
+    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise ValueError("unusual compression")
+    out = bytearray()
+    with archive.open(info) as handle:
+        while piece := handle.read(1 << 20):
+            out += piece
+    return bytes(out)
 
 
 def _walk(archive: zipfile.ZipFile, prefix: str, depth: int, budget: _Budget,
@@ -63,7 +78,7 @@ def _walk(archive: zipfile.ZipFile, prefix: str, depth: int, budget: _Budget,
             continue
         budget.bytes -= info.file_size
         try:
-            data = archive.read(info)  # zipfile stops at the declared size
+            data = _read(archive, info)
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError,
                 EOFError, ValueError) as err:
             skipped.append(f"{prefix}{name} ({err})")
@@ -78,7 +93,7 @@ def _walk(archive: zipfile.ZipFile, prefix: str, depth: int, budget: _Budget,
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as inner:
                     yield from _walk(inner, f"{prefix}{name}!", depth + 1, budget, skipped)
-            except zipfile.BadZipFile:
+            except (zipfile.BadZipFile, NotImplementedError):
                 skipped.append(f"{prefix}{name} (damaged)")
             continue
         yield Member(prefix + name, data)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from . import __version__
 from .appfile import AppFileError, read_members
@@ -45,7 +45,8 @@ class Report:
             "route": v.route,
             "switch": v.switch,
             "could_not_read": self.blind_spots + self.skipped,
-            "evidence": [{**asdict(c), "places": c.places[:MAX_PLACES]} for c in self.clues.all()],
+            "evidence": [{"kind": c.kind, "value": c.value, "library": c.library, "detail": c.detail,
+                          "places": c.places[:MAX_PLACES]} for c in self.clues.all()],
         }
 
 
@@ -59,12 +60,6 @@ def _dex_job(job: tuple[str, bytes]) -> tuple[Clues, str | None]:
     except DexError as err:
         return clues, f"{path} ({err})"
     return clues, f"{path}: {dex.damaged} damaged part(s) were skipped" if dex.damaged else None
-
-
-def _merge(into: Clues, other: Clues) -> None:
-    for clue in other.all():
-        for place in clue.places:
-            into.add(clue.kind, clue.value, place, **clue.detail)
 
 
 def scan(path: str, workers: int | None = None) -> Report:
@@ -83,7 +78,7 @@ def scan(path: str, workers: int | None = None) -> Report:
                 app = found
             else:
                 app.permissions += [p for p in found.permissions if p not in app.permissions]
-        elif _CODE.search(name):
+        elif _CODE.search(name) or data[:4] == b"dex\n":  # some apps hide code under another name
             dex_jobs.append((name, data))
             size += len(data)
         elif data[:8] == _HERMES:
@@ -113,11 +108,14 @@ def scan(path: str, workers: int | None = None) -> Report:
     else:
         results = [_dex_job(job) for job in dex_jobs]
     for found_clues, problem in results:
-        _merge(clues, found_clues)
+        clues.merge(found_clues)
         if problem:
             blind.append(problem)
+
+    if clues.of("framework", library=True) and not any("libapp.so" in b for b in blind + skipped):
+        blind.append("a part made with Flutter is not in this file; it may be in another part of the download")
 
     with open(path, "rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
     return Report(path.replace("\\", "/").rsplit("/", 1)[-1], digest, app,
-                  decide(clues, app, blind), clues, blind, skipped)
+                  decide(clues, app, blind + skipped), clues, blind, skipped)

@@ -1,15 +1,23 @@
 import json
+import os
 import struct
+import subprocess
+import sys
 import time
+import tracemalloc
 import zipfile
+from pathlib import Path
 
 import pytest
-from fakeapp import ACME_LAMP, LOOKUP, make_app, make_dex
+from fakeapp import ACME_LAMP, LOOKUP, make_app, make_dex, make_manifest
 
-from lastswitch import profile
+import lastswitch
+from lastswitch import appfile, profile
 from lastswitch.appfile import AppFileError
 from lastswitch.cli import main
-from lastswitch.dex import Dex
+from lastswitch.detect import Clues, scan_binary, scan_text
+from lastswitch.dex import Dex, DexError
+from lastswitch.manifest import _string_pool, parse_manifest
 from lastswitch.scan import scan
 from lastswitch.verdict import CLOUD, LIKELY, LOCKED, UNKNOWN
 
@@ -27,7 +35,7 @@ def test_a_made_up_maker_is_recognised(tmp_path):
     assert commands == {"SetPower", "GetPower", "SetColour", "GetColour", "GetFirmware"}  # no log labels
     made = profile.from_report(report)
     profile.check(made)
-    assert made["search"] == ["urn:acme-home:service:lamp:2"]
+    assert made["search"] == ["urn:acme-home:service:lamp:2", "upnp:rootdevice"]
 
 
 def test_every_clue_says_where_it_came_from(tmp_path):
@@ -74,6 +82,103 @@ def test_cloud_is_not_claimed_when_code_is_unreadable(tmp_path):
     assert report.blind_spots
 
 
+CLOUD_APP = {"com.amazonaws.services.iot.client.X": {"a": []}}
+AES = ("AES", ("javax.crypto.Cipher", "getInstance", "javax.crypto.Cipher"))
+
+
+def test_probably_not_needs_every_trace_of_home_control_to_be_absent(tmp_path):
+    """Telling someone to give up on a working device is the worst mistake we can make."""
+    def answer(extra=None, files=None):
+        return scan(make_app(tmp_path / "x.apk", {**CLOUD_APP, **(extra or {})}, permissions=WIFI,
+                             files=files)).verdict.answer
+    assert answer() == CLOUD
+    lamp = {k: dict(v) for k, v in ACME_LAMP.items()}
+    del lamp["a.b.C"]["find"]
+    assert answer(lamp) == UNKNOWN
+    assert answer({"x.y.Search": ACME_LAMP["x.y.Search"]}) == UNKNOWN
+    assert answer({"a.b.C": {"go": ACME_LAMP["a.b.C"]["go"]}}) == UNKNOWN  # commands alone
+    assert answer({"org.cybergarage.upnp.Device": {"a": []}}) == UNKNOWN
+    assert answer({"com.acme.Net": {"a": [("http://192.168.4.1/relay?on=1", None)]}}) == UNKNOWN
+    assert answer({"com.acme.Net": {"a": [("_acmelamp._tcp", None)]}}) == UNKNOWN
+    assert answer({"com.acme.Net": {"a": [("http://127.0.0.1:8080/x", None)]}}) == CLOUD  # the phone itself
+
+
+def test_probably_not_needs_all_code_to_be_readable(tmp_path):
+    hidden = make_dex(ACME_LAMP)
+    path = make_app(tmp_path / "x.apk", CLOUD_APP, permissions=WIFI, files={"assets/plugin.dat": hidden})
+    assert scan(path).verdict.answer == LIKELY  # code under another name is read too
+
+    path = make_app(tmp_path / "y.apk", CLOUD_APP, permissions=WIFI, files={"classes2.dex": hidden})
+    data = bytearray(Path(path).read_bytes())
+    entry = data.rindex(b"PK\x01\x02")
+    data[entry + 8] |= 1  # marked as encrypted
+    data[data.rindex(b"PK\x03\x04") + 6] |= 1
+    Path(path).write_bytes(data)
+    report = scan(path)
+    assert report.skipped and report.verdict.answer == UNKNOWN
+
+    flutter = {**CLOUD_APP, "io.flutter.embedding.engine.FlutterEngine": {"a": []}}
+    report = scan(make_app(tmp_path / "z.apk", flutter, permissions=WIFI))
+    assert report.verdict.answer == UNKNOWN and "Flutter" in report.blind_spots[0]
+
+
+def test_a_chat_app_is_not_a_cloud_device(tmp_path):
+    app = {"com.chat.Room": {"go": [("rooms/lobby", ("com.chat.Mqtt", "subscribe", "V"))]}}
+    assert scan(make_app(tmp_path / "x.apk", app, permissions=WIFI)).verdict.answer == UNKNOWN
+
+
+@pytest.mark.parametrize("texts", [
+    ["_acmelamp._tcp", "http://%s:8080/assets/logo"],                  # "assets" contains "set"
+    ["_acmelamp._tcp", "http://192.168.4.1/relay?on=1"],               # set-up address, not the device's own
+    ["_http._tcp", "http://%s:8081/relay/0?turn=on"],                  # anything can be called _http
+    ["M-SEARCH\r\nST: roku:ecp\r\n", "http://%s:8060/keypress/PowerOn"],  # a video app that sends to a Roku
+])
+def test_look_alikes_are_not_called_likely(tmp_path, texts):
+    app = {"com.acme.Net": {"go": [(t, None) for t in texts]}}
+    assert scan(make_app(tmp_path / "x.apk", app)).verdict.answer == UNKNOWN
+
+
+def test_code_from_known_libraries_does_not_count(tmp_path):
+    app = {("com.google." + k): v for k, v in ACME_LAMP.items()}
+    assert scan(make_app(tmp_path / "x.apk", app)).verdict.answer == UNKNOWN
+
+
+def test_a_text_that_was_replaced_is_not_what_was_handed_over(tmp_path):
+    """Both texts use the same slot; only the second one reaches the function."""
+    app = {**ACME_LAMP, "a.b.D": {"go": [("GetLabel", None), ("hello", LOOKUP)]}}
+    report = scan(make_app(tmp_path / "x.apk", app))
+    assert not next(c for c in report.clues.of("command") if c.value == "GetLabel").detail.get("confirmed")
+
+
+def test_locks_are_noticed(tmp_path):
+    def answer(change):
+        app = {k: dict(v) for k, v in ACME_LAMP.items()}
+        change(app)
+        return scan(make_app(tmp_path / "x.apk", app)).verdict.answer
+
+    def beside_the_service(app):
+        app["a.b.Names"] = {"find": app["a.b.C"].pop("find"), "seal": [AES]}
+
+    def after_many_others(app):  # the list of places shown to people is short; the rule must see all
+        for n in range(60):
+            app[f"a.a.L{n}"] = {"go": [AES]}
+        app["a.b.C"]["seal"] = [AES]
+
+    def only_hints(app):
+        app.clear()
+        app["com.acme.Net"] = {"go": [("_acmelamp._tcp", None), AES]}
+
+    def device_key(app):
+        app["a.b.C"]["key"] = [("device_key", None)]
+
+    def account(app):
+        app["a.b.C"]["login"] = [("auth_token", None)]
+
+    for change in (beside_the_service, after_many_others, only_hints, device_key):
+        assert answer(change) == LOCKED, change.__name__
+    assert answer(account) == LIKELY  # signing in to an online account is not a lock on the device
+
+
 @pytest.mark.parametrize("remove", ["search", "service", "commands"])
 def test_an_incomplete_path_is_never_called_likely(tmp_path, remove):
     app = {k: dict(v) for k, v in ACME_LAMP.items()}
@@ -86,10 +191,11 @@ def test_an_incomplete_path_is_never_called_likely(tmp_path, remove):
     assert scan(make_app(tmp_path / "x.apk", app)).verdict.answer == UNKNOWN
 
 
-def test_tv_casting_is_not_a_device_of_this_maker(tmp_path):
+@pytest.mark.parametrize("vendor", ["schemas-upnp-org", "microsoft.com", "unlisted-tv-maker"])
+def test_tv_casting_is_not_a_device_of_this_maker(tmp_path, vendor):
     app = {"com.acme.Cast": {"go": [
         ("M-SEARCH * HTTP/1.1", None), ("_googlecast._tcp", None),
-        ("urn:schemas-upnp-org:service:AVTransport:1", None),
+        (f"urn:{vendor}:service:AVTransport:1", None),
         *[(w, LOOKUP) for w in ("SetVolume", "GetVolume", "SetMute", "GetMute")]]}}
     assert scan(make_app(tmp_path / "x.apk", app)).verdict.answer == UNKNOWN
 
@@ -127,6 +233,36 @@ def test_bad_files_give_a_clear_message(tmp_path, capsys):
     assert capsys.readouterr().err.count("Sorry:") == 2
 
 
+def test_a_damaged_file_list_gives_a_clear_message(tmp_path):
+    path = tmp_path / "lamp.apk"
+    data = bytearray((tmp_path / make_app(path, ACME_LAMP)).read_bytes())
+    data[data.rindex(b"PK\x01\x02") + 6] = 200  # "needs zip version 20.0"
+    path.write_bytes(data)
+    with pytest.raises(AppFileError):
+        scan(str(path))
+
+
+def test_same_app_same_report(tmp_path):
+    """Python shuffles sets differently in every run; that must not show."""
+    app = make_app(tmp_path / "lamp.apk", ACME_LAMP)
+    code = ("import json, sys; from lastswitch.scan import scan; "
+            "print(json.dumps(scan(sys.argv[1]).to_dict()))")
+    source = str(Path(lastswitch.__file__).parents[1])
+    reports = {subprocess.run([sys.executable, "-c", code, app], capture_output=True, check=True, text=True,
+                              cwd=tmp_path,
+                              env={**os.environ, "PYTHONHASHSEED": str(seed), "PYTHONPATH": source}).stdout
+               for seed in range(4)}
+    assert len(reports) == 1
+
+
+def test_old_windows_console_does_not_stop_the_tool(tmp_path):
+    app = make_app(tmp_path / "\u30e9\u30f3\u30d7.apk", {"com.fun.Game": {"play": [("Score", None)]}}, "")
+    source = str(Path(lastswitch.__file__).parents[1])
+    done = subprocess.run([sys.executable, "-m", "lastswitch", "scan", app], capture_output=True, cwd=tmp_path,
+                          env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONPATH": source})
+    assert done.returncode == 0 and b"Answer:" in done.stdout, done.stderr
+
+
 def test_damaged_code_never_crashes_the_scanner(tmp_path):
     with zipfile.ZipFile(make_app(tmp_path / "ok.apk", ACME_LAMP)) as archive:
         manifest, dex = archive.read("AndroidManifest.xml"), archive.read("classes.dex")
@@ -155,6 +291,84 @@ def test_a_code_file_that_loops_is_given_up_on(tmp_path):
     started = time.monotonic()
     reader.find_uses(set(range(len(reader.strings))))
     assert reader.damaged and time.monotonic() - started < 5
+
+
+def test_archive_limits(tmp_path, monkeypatch):
+    inner = make_app(tmp_path / "base.apk", ACME_LAMP)
+    for _ in range(5):
+        outer = tmp_path / "next.apk"
+        with zipfile.ZipFile(outer, "w") as archive:
+            archive.write(make_app(tmp_path / "shell.apk", {"com.a.B": {"c": []}}), "shell.apk")
+            archive.write(inner, "base.apk")
+        inner = str(outer.rename(tmp_path / "base.apk"))
+    report = scan(inner)
+    assert any("nested too deeply" in s for s in report.skipped)
+
+    app = make_app(tmp_path / "x.apk", ACME_LAMP, files={"big.bin": bytes(50_000)})
+    monkeypatch.setattr(appfile, "MAX_FILE", 40_000)
+    assert scan(app).skipped == ["big.bin (too large)"]
+    monkeypatch.setattr(appfile, "MAX_ENTRIES", 2)
+    with pytest.raises(AppFileError, match="too many"):
+        scan(app)
+
+
+def test_an_entry_that_lies_about_its_size(tmp_path):
+    for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_DEFLATED):
+        path = Path(make_app(tmp_path / "x.apk", ACME_LAMP))
+        with zipfile.ZipFile(path, "a", method) as archive:
+            archive.writestr("bomb.bin", bytes(60_000_000))
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<I", data, data.rindex(b"PK\x01\x02") + 24, 10)  # "only 10 bytes"
+        path.write_bytes(data)
+        tracemalloc.start()
+        report = scan(str(path))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert report.verdict.answer == LIKELY and "bomb.bin" in report.skipped[0]
+        assert peak < 20_000_000
+        assert ("unusual compression" in report.skipped[0]) == (method == zipfile.ZIP_BZIP2)
+
+
+def test_many_names_for_one_long_text(tmp_path):
+    """A tiny file that would unpack to gigabytes if every string were copied."""
+    text = b"A" * 1_000_000 + b"\0"
+    head = bytearray(b"dex\n035\0" + bytes(0x70 - 8))
+    struct.pack_into("<12I", head, 0x38, 20_000, 0x70, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    at = 0x70 + 4 * 20_000
+    with pytest.raises(DexError, match="overlap"):
+        Dex(bytes(head) + struct.pack("<I", at) * 20_000 + b"\x01" + text)
+    count = 20_000
+    start = 28 + 4 * count
+    pool = struct.pack("<HHI5I", 1, 28, start + len(text) + 4, count, 0, 0x100, start, 0)
+    with pytest.raises(IndexError, match="overlap"):
+        _string_pool(pool + bytes(4 * count) + b"\x01\xff\x7f" + text, 0)
+
+
+def test_overlapping_manifest_attributes():
+    good = make_manifest("com.a", ("p",))
+    element = bytearray(good[-56:])
+    struct.pack_into("<HH", element, 16 + 10, 0, 65535)  # attribute size 0, 65535 of them
+    started = time.monotonic()
+    parse_manifest(good + bytes(element) * 5000)
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize("text", [
+    'subscribe("' + "/" * 300_000, 'subscribe("' + "a" * 300_000, "udp(" + " " * 300_000, "udp" * 100_000,
+    "http://" + "a." * 150_000, "http://%s:80" * 25_000, "urn:" * 75_000, "urn:a:service:" * 20_000,
+    "http://{" * 40_000, "ST:" + " " * 300_000, "ST: " * 75_000, "_a._tcp" * 40_000, "'Get" * 75_000])
+def test_no_text_makes_the_scanner_crawl(text):
+    started = time.monotonic()
+    scan_text("a.js", text.encode(), Clues())
+    scan_binary("a.so", text.encode(), Clues())
+    assert time.monotonic() - started < 3
+
+
+def test_names_cannot_fake_the_answer(tmp_path, capsys):
+    app = make_app(tmp_path / "x.apk", {"a.B": {"c": []}}, "evil\x1b[2J\nAnswer: LIKELY YES")
+    assert main(["scan", app]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\nAnswer: LIKELY" not in out
 
 
 def test_command_line_scan(tmp_path, capsys):

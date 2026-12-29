@@ -65,12 +65,12 @@ class LocalPage:
             try:
                 self.devices = self._finder()
                 self.message = "" if self.devices else "No devices found. Is it plugged in and on this Wi-Fi?"
-            except (DeviceError, ValueError) as err:
+            except (DeviceError, ValueError, OSError) as err:
                 self.message = str(err)
 
-    def switch(self, device_id: str, on: bool) -> None:
+    def switch(self, address: str, on: bool) -> None:
         with self._lock:
-            device = next((d for d in self.devices if d.id == device_id), None)
+            device = next((d for d in self.devices if d.address == address), None)
             if device is None:
                 self.message = "That device is no longer listed. Search again."
                 return
@@ -91,7 +91,7 @@ class LocalPage:
                     f"<li><h2>{escape(device.name)}</h2><p>{escape(state)}</p>"
                     '<form method="post" action="/switch">'
                     f'<input type="hidden" name="token" value="{self.token}">'
-                    f'<input type="hidden" name="id" value="{escape(device.id)}">'
+                    f'<input type="hidden" name="address" value="{escape(device.address)}">'
                     f'<button name="power" value="on" aria-label="Turn on {escape(device.name)}">Turn on</button>'
                     f'<button name="power" value="off" aria-label="Turn off {escape(device.name)}">Turn off'
                     "</button></form></li>")
@@ -126,7 +126,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/search":
             self.owner.search()
         elif self.path == "/switch" and form.get("power") in ("on", "off"):
-            self.owner.switch(form.get("id", ""), form["power"] == "on")
+            self.owner.switch(form.get("address", ""), form["power"] == "on")
         else:
             return self._send(404, "Not found")
         self.send_response(303)

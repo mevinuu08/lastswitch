@@ -9,6 +9,7 @@ import time
 
 from . import __version__, control, profile
 from .appfile import AppFileError
+from .control import one_line
 from .scan import Report, scan
 
 _KINDS = {
@@ -26,6 +27,13 @@ def _say(text: str = "") -> None:
     print(text)
 
 
+def _tool() -> str:
+    """How this person started the tool, so that the next step can be copied."""
+    if not sys.argv[0].endswith("lastswitch.py"):
+        return "lastswitch"
+    return "py lastswitch.py" if sys.platform == "win32" else "python3 lastswitch.py"
+
+
 def _where(place: dict) -> str:
     text = place["file"]
     if place.get("class"):
@@ -37,14 +45,14 @@ def _where(place: dict) -> str:
 
 def print_report(report: Report, everything: bool) -> None:
     app, verdict = report.app, report.verdict
-    _say(f"App:    {app.package or report.file} {app.version_name}")
+    _say(f"App:    {one_line(app.package or report.file)} {one_line(app.version_name)}")
     _say(f"Answer: {verdict.headline}")
     for title, lines in (("Why", verdict.reasons), ("What is missing", verdict.missing),
                          ("Be aware", verdict.cautions)):
         if lines:
             _say(f"\n{title}:")
             for line in lines:
-                _say(f"  - {line}")
+                _say(f"  - {one_line(line)}")
     if verdict.switch:
         s = verdict.switch
         _say(f"\nBest guess for on/off: {s['set']} and {s['get']}"
@@ -54,7 +62,7 @@ def print_report(report: Report, everything: bool) -> None:
     if report.blind_spots or report.skipped:
         _say("\nCould not read:")
         for line in (report.blind_spots + report.skipped)[:10]:
-            _say(f"  - {line}")
+            _say(f"  - {one_line(line)}")
     _say("\nThis is a reading of the app, not a test of your device.")
 
 
@@ -74,7 +82,7 @@ def _print_evidence(report: Report, everything: bool) -> None:
         limit = len(clues) if everything else 5
         _say(f"  {_KINDS.get(kind, kind)}:")
         for clue in clues[:limit]:
-            _say(f"    {clue.value[:100]}\n        in {_where(clue.places[0])}")
+            _say(f"    {one_line(clue.value)[:100]}\n        in {one_line(_where(clue.places[0]))}")
         if len(clues) > limit:
             _say(f"    ... and {len(clues) - limit} more (use --all)")
 
@@ -98,7 +106,7 @@ def _scan(args: argparse.Namespace) -> int:
         if made.get("todo"):
             _say(f"It is not complete: {made['todo']}")
         else:
-            _say(f"Next: lastswitch find {args.profile}")
+            _say(f"Next: {_tool()} find {args.profile}")
     return 0
 
 
@@ -118,21 +126,21 @@ def _list(args: argparse.Namespace) -> int:
             state = "on" if device.is_on() else "off"
         except control.DeviceError as err:
             state = f"unknown: {err}"
-        _say(f"{device.name} is {state}\n    id {device.id}\n    at {device.address}")
+        _say(f"{device.name} is {state}\n    id {one_line(device.id)}\n    at {device.address}")
     return 0
 
 
 def _switch(args: argparse.Namespace) -> int:
     devices = _find(args)
     if args.device:
-        devices = [d for d in devices if args.device in (d.name, d.id)]
+        devices = [d for d in devices if args.device in (d.name, d.id, d.address)]
     if not devices:
         _say("No matching device found.")
         return 1
     if len(devices) > 1:
         _say("More than one device found. Say which one with --device:")
         for device in devices:
-            _say(f"  {device.name}   ({device.id})")
+            _say(f"  {device.name}   ({device.address})")
         return 1
     if args.command == "status":
         _say(f"{devices[0].name} is {'on' if devices[0].is_on() else 'off'}.")
@@ -157,7 +165,7 @@ def _simulate(args: argparse.Namespace) -> int:
     from .simulator import SimulatedPlug
     with SimulatedPlug(port=args.port) as plug:
         _say(f"A pretend Wemo plug is running on this computer at {plug.location}")
-        _say("In another window: lastswitch find PROFILE --this-computer")
+        _say(f"In another window: {_tool()} on examples/wemo-plug.json --this-computer")
         _say("Press Ctrl+C to stop.")
         was = None
         try:
@@ -196,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(run=_list)
     for name, text in (("status", "is it on or off?"), ("on", "switch on"), ("off", "switch off")):
         p = commands.add_parser(name, parents=[network], help=text)
-        p.add_argument("--device", help="name or id, if you have several")
+        p.add_argument("--device", help="name, id or address, if you have several")
         p.set_defaults(run=_switch)
     p = commands.add_parser("web", parents=[network], help="a small page with on/off buttons")
     p.add_argument("--port", type=int, default=8770)
@@ -208,11 +216,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Old Windows windows cannot show every letter. Show a "?" instead of stopping.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
     try:
         return args.run(args)
     except (AppFileError, profile.ProfileError, control.DeviceError) as err:
-        print(f"Sorry: {err}.", file=sys.stderr)
+        print(f"Sorry: {one_line(str(err))}.", file=sys.stderr)
     except OSError as err:
         print(f"Sorry: {err.strerror or err}{f' ({err.filename})' if err.filename else ''}.", file=sys.stderr)
     return 2

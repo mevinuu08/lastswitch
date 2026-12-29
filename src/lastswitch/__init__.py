@@ -1,3 +1,3 @@
 """Keep using smart home devices after the maker switches off its servers."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

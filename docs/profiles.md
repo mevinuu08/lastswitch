@@ -11,7 +11,7 @@ See [`examples/wemo-plug.json`](../examples/wemo-plug.json).
 |---|---|
 | `format` | always `1` |
 | `route` | `"upnp"` |
-| `search` | names to ask for on the network |
+| `search` | names to ask for on the network; `upnp:rootdevice` means every UPnP device |
 | `switch.service` | the service we expect; the device has the last word |
 | `switch.get`, `switch.set` | commands that read and change the state |
 | `switch.argument` | the value those commands use |
@@ -31,10 +31,12 @@ If you know addresses that work in a browser, this is enough:
   "switch": {
     "on":   {"method": "GET", "path": "/relay/0?turn=on"},
     "off":  {"method": "GET", "path": "/relay/0?turn=off"},
-    "read": {"path": "/relay/0", "on_if_contains": "\"ison\":true"}
+    "read": {"path": "/relay/0", "on_if_contains": "\"ison\":true", "off_if_contains": "\"ison\":false"}
   }
 }
 ```
 
 `method` can be `GET`, `POST` or `PUT`. With `POST` or `PUT` you can add `body` and `type`
-(for example `"application/json"`). If the device asks for a password, the tool stops.
+(for example `"application/json"`), both as text in quotes. If the answer to `read` contains neither text, or both,
+the tool says it does not know, and sends nothing. `read` is always a `GET`.
+If the device asks for a password, the tool stops.

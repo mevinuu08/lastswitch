@@ -19,7 +19,8 @@ So far: **no false promises, but several misses.** That is the intended side to 
 The rules were written while looking at Wemo, SoundTouch and Sengled. Yeelight, Harmony, Roku and Neato were
 scanned for the first time after the rules were finished. Afterwards only wording and safety against damaged files
 changed, plus a rule that a device key beside the commands counts as a lock, and one Apple service name was
-marked as not belonging to a maker.
+marked as not belonging to a maker. A later review made several rules stricter (see the history); every answer in this
+table stayed the same.
 
 CamScanner also shows hints, because it really does look for other computers on your Wi-Fi.
 

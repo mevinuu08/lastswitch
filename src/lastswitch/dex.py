@@ -14,6 +14,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+MAX_NAME = 300  # longer class or function names are cut
+
 # Length of every Dalvik instruction in 16-bit units, indexed by opcode.
 _UNITS = [1] * 256
 
@@ -81,7 +83,13 @@ class Dex:
                                        (self._ncls, self._ocls, 32)):
                 if start + count * size > len(data):
                     raise DexError("damaged dex file: a table is larger than the file")
-            self.strings = [self._read_string(i) for i in range(self._nstr)]
+            self.strings = []
+            left = 2 * len(data)  # real files never use the same bytes for many strings
+            for i in range(self._nstr):
+                self.strings.append(self._read_string(i))
+                left -= len(self.strings[-1])
+                if left < 0:
+                    raise DexError("damaged dex file: the strings overlap")
             self.damaged = 0  # classes that could not be read
             self.lookups: set[str] = set()  # see _is_lookup; filled by find_uses
             self._types = struct.unpack_from(f"<{self._ntype}I", data, self._otype)
@@ -97,7 +105,7 @@ class Dex:
         return data[pos:data.index(b"\0", pos)].decode("utf-8", "replace")
 
     def type_name(self, index: int) -> str:
-        return _pretty(self.strings[self._types[index]])
+        return _pretty(self.strings[self._types[index]])[:MAX_NAME]
 
     def class_names(self) -> list[str]:
         names = []
@@ -110,7 +118,7 @@ class Dex:
 
     def _method(self, index: int) -> tuple[str, str]:
         cls, _, name = struct.unpack_from("<HHI", self.data, self._ometh + 8 * index)
-        return self.type_name(cls), self.strings[name]
+        return self.type_name(cls), self.strings[name][:MAX_NAME]
 
     def _is_lookup(self, index: int) -> bool:
         """Does this method take exactly one text and give back one of the app's own
@@ -127,7 +135,7 @@ class Dex:
 
     def _field(self, index: int) -> tuple[str, str]:
         cls, _, name = struct.unpack_from("<HHI", self.data, self._ofield + 8 * index)
-        return self.type_name(cls), self.strings[name]
+        return self.type_name(cls), self.strings[name][:MAX_NAME]
 
     def find_uses(self, wanted: set[int]) -> dict[int, list[Use]]:
         """Where are these string numbers used? Damaged classes are skipped and counted."""

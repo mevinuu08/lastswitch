@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+MAX_PERMISSIONS = 2000
 _VERSION_CODE, _VERSION_NAME, _NAME = 0x0101021B, 0x0101021C, 0x01010003
 
 
@@ -20,6 +21,7 @@ def _string_pool(data: bytes, base: int) -> list[str]:
     count, _, flags, start = struct.unpack_from("<4I", data, base + 8)
     utf8 = bool(flags & 0x100)
     out = []
+    left = 2 * len(data)  # real files never use the same bytes for many strings
     for i in range(count):
         pos = base + start + struct.unpack_from("<I", data, base + 28 + 4 * i)[0]
         if utf8:
@@ -36,7 +38,11 @@ def _string_pool(data: bytes, base: int) -> list[str]:
             if size & 0x8000:
                 size = (size & 0x7FFF) << 16 | struct.unpack_from("<H", data, pos)[0]
                 pos += 2
-            out.append(data[pos:pos + 2 * size].decode("utf-16-le", "replace"))
+            size *= 2
+            out.append(data[pos:pos + size].decode("utf-16-le", "replace"))
+        left -= size
+        if left < 0:
+            raise IndexError("strings overlap")
     return out
 
 
@@ -56,16 +62,18 @@ def parse_manifest(data: bytes) -> Manifest:
             elif kind == 0x0180:
                 ids = struct.unpack_from(f"<{(size - header) // 4}I", data, pos + header)
             elif kind == 0x0102:
-                _element(data, pos + header, strings, ids, found)
+                _element(data, pos + header, pos + size, strings, ids, found)
             pos += size
     except (struct.error, IndexError):
         pass
     return found
 
 
-def _element(data: bytes, pos: int, strings: list[str], ids: tuple[int, ...],
+def _element(data: bytes, pos: int, end: int, strings: list[str], ids: tuple[int, ...],
              found: Manifest) -> None:
     _, name, start, size, count = struct.unpack_from("<IIHHH", data, pos)
+    if count and (size < 20 or pos + start + size * count > end):
+        raise IndexError("attributes run past their element")
     tag = strings[name]
     if tag not in ("manifest", "uses-permission", "uses-permission-sdk-23"):
         return
@@ -75,7 +83,8 @@ def _element(data: bytes, pos: int, strings: list[str], ids: tuple[int, ...],
         text = strings[value] if kind == 3 else strings[raw] if raw < len(strings) else ""
         res = ids[attr] if attr < len(ids) else 0
         if tag != "manifest":
-            if (res == _NAME or strings[attr] == "name") and text not in found.permissions:
+            if (res == _NAME or strings[attr] == "name") and text not in found.permissions \
+                    and len(found.permissions) < MAX_PERMISSIONS:
                 found.permissions.append(text)
         elif strings[attr] == "package":
             found.package = text

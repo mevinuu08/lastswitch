@@ -16,7 +16,8 @@ It is free, collects nothing, needs no account, and never sends anything to the 
 
 - A computer (Linux, Mac or Windows) with [Python](https://www.python.org/downloads/) 3.11 or newer.
 - The device's old Android app, as an `.apk` or `.xapk` file. If the app is still on your phone, a "backup APK"
-  app can save it. This project does not provide or link to company apps.
+  app can save it; if it offers to save *all parts* (`.xapk`, `.apks`), choose that. This project does not provide
+  or link to company apps.
 
 There is nothing to install. [Download the ZIP](https://github.com/mevinuu08/lastswitch/archive/refs/heads/main.zip),
 unpack it, open a terminal in that folder, and use the commands below. (On Windows, type `py` instead of
@@ -84,7 +85,8 @@ Do not factory-reset a device whose servers are gone. You may not be able to con
 
 - Break locks, guess passwords, extract secret keys or get around encryption.
 - Contact anything outside your home network.
-- Send a device a command that the device does not itself say it has.
+- Send a UPnP device a command that the device does not itself say it has. (Devices with plain web addresses cannot
+  say, so they get exactly what you write in the profile.)
 
 Use it only with devices that are yours.
 

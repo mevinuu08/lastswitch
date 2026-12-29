@@ -25,7 +25,7 @@ io.netty io.grpc no.nordicsemi com.polidea ch.qos net.sqlcipher org.apache.cordo
 javax.jmdns org.java_websocket org.webrtc com.tencent com.alibaba com.aliyun io.flutter
 io.realm org.koin org.greenrobot com.fasterxml com.nimbusds org.jivesoftware org.igniterealtime
 com.stripe com.paypal com.braintreepayments com.bytedance com.applovin com.ironsource com.vungle
-com.mopub com.chartboost com.inmobi org.conscrypt org.jaudiotagger com.zhihu""".split())
+com.connectsdk com.mopub com.chartboost com.inmobi org.conscrypt org.jaudiotagger com.zhihu""".split())
 
 UPNP_STACKS = ("org.cybergarage.", "org.fourthline.cling.", "org.teleal.cling.", "org.jupnp.",
                "org.droidupnp.")
@@ -66,18 +66,23 @@ TOPIC = re.compile(r"^\$?[\w%+#{}$.-]+(?:/[\w%+#{}$.-]+)+/?$|^\$aws/")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 CRYPTO = re.compile(r"^(?:AES|DES|DESede|Blowfish|RC4|ARCFOUR|ChaCha20|RSA|HmacSHA\d+|HmacMD5)(?:/[\w/-]+)?$",
                     re.I)
-KEYWORD = re.compile(r"^(?:m_?)?(?:local|device|dev|shared|pairing|pair|auth|session|encrypt(?:ion)?|psk)"
+KEYWORD = re.compile(r"^(?:m_?)?(?:local|device|dev|shared|pairing|pair|encrypt(?:ion)?|psk)"
                      r"[_-]?(?:key|secret|token|passcode|password|pin)$", re.I)
 VERB = re.compile(r"^(?:Get|Set|Turn|Toggle|Switch|Start|Stop|Open|Close|Change|Update|Create|Delete|Add"
                   r"|Remove|Play|Pause|Reset)[A-Z][A-Za-z0-9]{2,40}$")
-UDP_JS = re.compile(r"(?i)udp\w{0,20}\(\s*[\"'](?:255\.255\.255\.255|\d+\.\d+\.\d+\.255)[\"']\s*,\s*(\d{2,5})")
+UDP_JS = re.compile(
+    r"(?i)udp\w{0,20}\(\s{0,20}[\"'](?:255\.255\.255\.255|\d{1,3}\.\d{1,3}\.\d{1,3}\.255)"
+    r"[\"']\s{0,20},\s{0,20}(\d{2,5})")
 QUOTED_VERB = re.compile(r"([\"'])((?:Get|Set)[A-Z][A-Za-z0-9]{2,40})\1")
-QUOTED_TOPIC = re.compile(r"(?:subscribe|publish)\w{0,12}\(\s*[\"']([\w%+#{}$/-]*/[\w%+#{}$/-]+)[\"']")
+QUOTED_TOPIC = re.compile(r"(?:subscribe|publish)\w{0,12}\(\s{0,20}"
+                          r"[\"']([\w%+#{}$-]{0,100}/[\w%+#{}$/-]{1,200})[\"']")
 QUOTED_KEY = re.compile(r"[\"'.]((?:local|device|shared|pairing)[_-]?(?:key|secret|token))\b", re.I)
 
 # UPnP words that belong to TVs, printers and routers in general, not to one maker.
 STANDARD_VENDORS = {"schemas-upnp-org", "schemas-wifialliance-org", "schemas-microsoft-com",
-                    "schemas-dlna-org", "dial-multiscreen-org", "www.w3.org"}
+                    "schemas-dlna-org", "dial-multiscreen-org", "www.w3.org", "microsoft.com",
+                    "av-openhome-org", "lge-com", "samsung.com", "schemas-samsung-com", "schemas-sony-com"}
+STANDARD_TARGETS = {"roku:ecp"}  # many video apps can send to a Roku
 STANDARD_MDNS = {"services", "http", "https", "googlecast", "airplay", "raop", "spotify-connect",
                  "ipp", "ipps", "printer", "pdl-datastream", "scanner", "uscan", "smb", "ftp", "ssh",
                  "workstation", "amzn-wplay", "androidtvremote", "androidtvremote2", "fb", "adb",
@@ -111,12 +116,9 @@ class Clue:
     value: str
     library: bool = False             # only ever seen inside a known third-party library
     detail: dict = field(default_factory=dict)
-    places: list[dict] = field(default_factory=list)
-
-    def classes(self) -> set[str]:
-        """Outer class names of the maker's own code where the clue was seen."""
-        return {p["class"].split("$")[0] for p in self.places
-                if p.get("class") and not p.get("library")}
+    places: list[dict] = field(default_factory=list)  # the best few, for people to read
+    # Outer names of every class of the maker's own code where it was seen, for the rules.
+    classes: set[str] = field(default_factory=set)
 
 
 MAX_PLACES = 8
@@ -131,14 +133,24 @@ class Clues:
         clue.detail.update({k: v for k, v in detail.items() if v is not None})
         if not place.get("library"):
             clue.library = False
+            if place.get("class"):
+                clue.classes.add(place["class"].split("$")[0])
         # Best evidence first: the maker's own program code, then its pages, then libraries.
         clue.places.append(place)
-        clue.places.sort(key=lambda p: (bool(p.get("library")), "class" not in p))
+        clue.places.sort(key=lambda p: (bool(p.get("library")), "class" not in p, p["file"],
+                                        p.get("class") or "", p.get("method") or ""))
         del clue.places[MAX_PLACES * 4:]
 
+    def merge(self, other: Clues) -> None:
+        for key, clue in other._all.items():
+            for place in clue.places:
+                self.add(*key, place, **clue.detail)
+            self._all[key].classes |= clue.classes
+
     def of(self, *kinds: str, library: bool = False) -> list[Clue]:
-        return [c for c in self._all.values()
-                if c.kind in kinds and (library or not c.library)]
+        """In a fixed order, so the same app always gets the same report."""
+        return sorted((c for c in self._all.values() if c.kind in kinds and (library or not c.library)),
+                      key=lambda c: (-len(c.places), c.value))
 
     def all(self) -> list[Clue]:
         return sorted(self._all.values(), key=lambda c: (c.library, c.kind, c.value))
@@ -157,6 +169,9 @@ def scan_dex(path: str, dex: Dex, clues: Clues) -> None:
         hit = next((n for n in names if n.startswith(prefix)), None)
         if hit:
             clues.add("upnp_library", prefix.rstrip("."), {"file": path, "class": hit})
+    flutter = next((n for n in names if n.startswith("io.flutter.embedding.")), None)
+    if flutter:
+        clues.add("framework", "Flutter", {"file": path, "class": flutter})
 
     wanted = {i for i, text in enumerate(strings) if len(text) < 4000 and _interesting(text)}
     uses = dex.find_uses(wanted)
@@ -245,7 +260,7 @@ def network_text(text: str, place: dict, clues: Clues) -> None:
         for target in SEARCH_TARGET.findall(text):
             named = ":" in target and not target.startswith(("urn:", "ssdp:", "upnp:", "http"))
             if named or "_" in target:
-                clues.add("ssdp_target", target, place)
+                clues.add("ssdp_target", target, place, standard=target.lower() in STANDARD_TARGETS)
     if "://" not in text:
         return
     for m in LOCAL_URL.finditer(text):

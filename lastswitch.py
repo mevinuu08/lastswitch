@@ -4,6 +4,9 @@
 import sys
 from pathlib import Path
 
+if sys.version_info < (3, 11):  # noqa: UP036 - a friendly message for people with an older one
+    sys.exit("Sorry: this needs Python 3.11 or newer. Get it from https://www.python.org/downloads/")
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from lastswitch.cli import main  # noqa: E402

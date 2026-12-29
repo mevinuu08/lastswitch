@@ -2,7 +2,8 @@
 
 Safety rules, always on:
   * only addresses inside the home are ever contacted, never the internet;
-  * a device must itself say it has the commands before any is sent;
+  * a UPnP device must itself say it has the commands before any is sent (a plain
+    web device cannot say, so it gets exactly what the hand-written profile says);
   * nothing is sent to change a device except by set_power().
 """
 
@@ -12,8 +13,10 @@ import http.client
 import ipaddress
 import re
 import socket
+import threading
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 from xml.sax.saxutils import escape
@@ -21,12 +24,20 @@ from xml.sax.saxutils import escape
 from .profile import ProfileError, check
 
 GROUP, SSDP_PORT = "239.255.255.250", 1900
-TIMEOUT = 5.0
+TIMEOUT = 5.0         # longest silence
+LONGEST = 15.0        # longest whole answer, however slowly it drips in
 MAX_REPLY = 1_000_000
+MAX_FOUND = 60          # addresses taken from one search
+MAX_FOUND_PER_SENDER = 8
 
 
 class DeviceError(RuntimeError):
     """The device could not be used. The text says why, in plain words."""
+
+
+def one_line(text: str) -> str:
+    """Text from a device or an app, made safe to print: no line breaks, no terminal codes."""
+    return "".join(c if c.isprintable() else "?" for c in text)[:300]
 
 
 def _home_address(host: str) -> str:
@@ -42,32 +53,53 @@ def _home_address(host: str) -> str:
 def request(method: str, url: str, body: str | None = None,
             headers: dict[str, str] | None = None) -> tuple[int, bytes]:
     """One plain request to a home address. Redirects are never followed."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port or 80
+    except ValueError as err:
+        raise DeviceError(f"{url} is not a proper address ({err})") from err
     if parts.scheme != "http" or not parts.hostname:
         raise DeviceError(f"{url} is not an address this tool can use (it must start with http://)")
     host = _home_address(parts.hostname)
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    connection = http.client.HTTPConnection(host, parts.port or 80, timeout=TIMEOUT)
+    connection = http.client.HTTPConnection(host, port, timeout=TIMEOUT)
+    too_slow = threading.Event()
+
+    def give_up() -> None:
+        too_slow.set()
+        try:
+            connection.sock.shutdown(socket.SHUT_RDWR)
+        except (AttributeError, OSError):
+            pass  # already closed
+
+    timer = threading.Timer(LONGEST, give_up)
+    timer.daemon = True
+    timer.start()
     try:
         connection.request(method, path, body=body.encode("utf-8") if body is not None else None,
                            headers={"Connection": "close", **(headers or {})})
         reply = connection.getresponse()
         data = reply.read(MAX_REPLY + 1)
-    except (OSError, http.client.HTTPException) as err:
-        raise DeviceError(f"no proper answer from {parts.netloc} ({err or type(err).__name__})") from err
+    except (OSError, http.client.HTTPException, ValueError) as err:
+        why = "it took too long" if too_slow.is_set() else str(err)[:100] or type(err).__name__
+        raise DeviceError(f"no proper answer from {parts.netloc} ({why})") from err
     finally:
+        timer.cancel()
         connection.close()
+    if too_slow.is_set():
+        raise DeviceError(f"no proper answer from {parts.netloc} (it took too long)")
     if len(data) > MAX_REPLY:
         raise DeviceError(f"{parts.netloc} sent far too much data")
     return reply.status, data
 
 
 def _xml(data: bytes, what: str) -> ET.Element:
-    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+    # A zero byte means UTF-16 or UTF-32, which could hide the words we look for.
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data or b"\0" in data:
         raise DeviceError(f"{what} contains something unsafe, so it was ignored")
     try:
         return ET.fromstring(data.removeprefix(b"\xef\xbb\xbf"))
-    except ET.ParseError as err:
+    except (ET.ParseError, ValueError, LookupError) as err:
         raise DeviceError(f"{what} could not be read") from err
 
 
@@ -100,6 +132,7 @@ def search(targets: list[str], interface: str | None = None, seconds: float = 3.
     """Ask "who is a ...?" on the network; return the description addresses given back."""
     interface = interface or default_interface()
     found: list[str] = []
+    senders: list[str] = []
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface))
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
@@ -127,8 +160,15 @@ def search(targets: list[str], interface: str | None = None, seconds: float = 3.
             match = re.search(r"(?im)^LOCATION:\s*(\S+)", data.decode("ascii", "replace"))
             if not match or not data.startswith(b"HTTP/1."):
                 continue
+            try:
+                host = urlsplit(match.group(1)).hostname
+            except ValueError:
+                continue
             # A reply may only point at the device that sent it.
-            if urlsplit(match.group(1)).hostname == sender[0] and match.group(1) not in found:
+            if host != sender[0] or match.group(1) in found:
+                continue
+            if senders.count(host) < MAX_FOUND_PER_SENDER and len(found) < MAX_FOUND:
+                senders.append(host)
                 found.append(match.group(1))
     return found
 
@@ -173,9 +213,20 @@ class UpnpDevice:
 
     def is_on(self) -> bool:
         value = self.raw_state().split("|")[0].strip().lower()
-        if not value or value == "error":
-            raise DeviceError(f"{self.name} did not say whether it is on or off")
-        return value not in (self.switch["off"].lower(), "0", "false", "off")
+        # The profile has the last word; then the usual words. 8 is "on, but idle" on some Wemo plugs.
+        for words, meaning in (((self.switch["on"].lower(),), True), ((self.switch["off"].lower(),), False),
+                               (("1", "8", "on", "true"), True), (("0", "off", "false"), False)):
+            if value in words:
+                return meaning
+        raise DeviceError(f"{self.name} did not say whether it is on or off (it said \"{one_line(value)[:40]}\")")
+
+    def check_same(self) -> None:
+        """Routers hand out addresses again: make sure this is still the device we found."""
+        status, data = request("GET", self.address)
+        root = _xml(data, "the device's description") if status == 200 else None
+        device = next(iter(_all(root, "device")), None) if root is not None else None
+        if device is None or (_text(device, "UDN") or self.address) != self.id:
+            raise DeviceError(f"another device now answers at the address of {self.name}. Search again")
 
     def _send_power(self, on: bool) -> None:
         self._call(self.switch["set"], {self.switch["argument"]: self.switch["on" if on else "off"]})
@@ -201,7 +252,14 @@ class HttpDevice:
         return self._ask(self.switch["read"])[:200]
 
     def is_on(self) -> bool:
-        return self.switch["read"]["on_if_contains"] in self._ask(self.switch["read"])
+        answer = self._ask(self.switch["read"])
+        on, off = (self.switch["read"][key] in answer for key in ("on_if_contains", "off_if_contains"))
+        if on == off:
+            raise DeviceError(f"{self.name} did not say whether it is on or off")
+        return on
+
+    def check_same(self) -> None:
+        """A plain web device has no id to check."""
 
     def _send_power(self, on: bool) -> None:
         self._ask(self.switch["on" if on else "off"])
@@ -213,6 +271,7 @@ Device = UpnpDevice | HttpDevice
 def set_power(device: Device, on: bool) -> str:
     """Switch, then read back, because only the device's own word counts."""
     word = "on" if on else "off"
+    device.check_same()
     if device.is_on() == on:
         return f"{device.name} was already {word}."
     device._send_power(on)
@@ -239,9 +298,13 @@ def open_upnp(profile: dict, address: str) -> UpnpDevice:
     problem = ""
     for service in services:
         kind = _text(service, "serviceType")
-        control = urljoin(address, _text(service, "controlURL"))
-        details = urljoin(address, _text(service, "SCPDURL"))
-        if not kind or any(urlsplit(u).netloc != urlsplit(address).netloc for u in (control, details)):
+        try:
+            control = urljoin(address, _text(service, "controlURL"))
+            details = urljoin(address, _text(service, "SCPDURL"))
+            elsewhere = any(urlsplit(u).netloc != urlsplit(address).netloc for u in (control, details))
+        except ValueError:
+            continue
+        if not re.fullmatch(r"[\w:.-]+", kind, re.ASCII) or elsewhere:
             continue
         try:
             status, data = request("GET", details)
@@ -255,7 +318,7 @@ def open_upnp(profile: dict, address: str) -> UpnpDevice:
             if switch["argument"] not in inputs:
                 problem = f" ({switch['set']} does not take {switch['argument']})"
                 continue
-            return UpnpDevice(_text(device, "friendlyName") or "Unnamed device",
+            return UpnpDevice(one_line(_text(device, "friendlyName")) or "Unnamed device",
                               _text(device, "UDN") or address, address, kind, control, switch)
     raise DeviceError(f"the device at {address} does not offer {switch['get']} and {switch['set']}{problem}")
 
@@ -269,16 +332,26 @@ def find(profile: dict, address: str | None = None, interface: str | None = None
             raise ProfileError("this kind of device cannot be searched for: give its address, "
                                "for example --address http://192.168.1.50")
         where = where.rstrip("/")
-        _home_address(urlsplit(where).hostname or where)
+        try:
+            host = urlsplit(where).hostname
+        except ValueError as err:
+            raise DeviceError(f"{where} is not a proper address ({err})") from err
+        _home_address(host or where)
         return [HttpDevice(profile.get("name") or where, where, where, profile["switch"])]
     if address:
         return [open_upnp(profile, address)]
-    devices: list[Device] = []
-    for location in search(profile["search"], interface, seconds, port):
+
+    def attempt(location: str) -> UpnpDevice | None:
         try:
-            device = open_upnp(profile, location)
+            return open_upnp(profile, location)
         except DeviceError:
-            continue  # something else on the network answered
-        if device.id not in [d.id for d in devices]:
-            devices.append(device)
-    return devices
+            return None  # something else on the network answered
+
+    # At the same time, so that one slow device does not hold up the others.
+    with ThreadPoolExecutor(8) as pool:
+        opened = list(pool.map(attempt, search(profile["search"], interface, seconds, port)))
+    devices: dict[tuple, Device] = {}
+    for device in opened:
+        if device:  # two devices that claim the same id are both shown
+            devices.setdefault((device.id, urlsplit(device.address).hostname), device)
+    return list(devices.values())

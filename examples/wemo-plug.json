@@ -9,7 +9,12 @@
   "tested_on_real_device": false,
   "route": "upnp",
   "search": [
-    "urn:Belkin:service:basicevent:1"
+    "urn:Belkin:service:basicevent:1",
+    "urn:Belkin:service:bridge:1",
+    "urn:Belkin:service:deviceevent:1",
+    "urn:Belkin:service:firmwareupdate:1",
+    "urn:Belkin:service:rules:1",
+    "upnp:rootdevice"
   ],
   "switch": {
     "service": "urn:Belkin:service:basicevent:1",
@@ -22,6 +27,7 @@
   "notes": [
     "The service was chosen because it is the service the app uses in the most places.",
     "on = 1 and off = 0 is the usual UPnP convention. It was assumed, not found in the app.",
+    "The name of the value (switch.argument) was taken from the command's name.",
     "The controller checks the service and commands with the device before using them."
   ]
 }

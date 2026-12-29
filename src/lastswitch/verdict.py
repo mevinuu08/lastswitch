@@ -28,8 +28,13 @@ _WITH_HINTS = "NOT ENOUGH EVIDENCE - there are hints of a direct link, but not a
 
 _SWITCHY = ("BinaryState", "Target", "Power", "PowerState", "OnOff", "SwitchState", "Switch",
             "RelayState", "Relay", "State", "Status")
-_CONTROL_PATH = re.compile(r"power|state|switch|relay|on_?off|toggle|key|control|command|cmd|set|play",
-                           re.I)
+_CONTROL_WORDS = {"power", "state", "status", "switch", "relay", "on", "off", "onoff", "toggle", "control",
+                  "command", "cmd", "set"}
+# Commands every TV or speaker has. They do not show that the maker's own device is meant.
+_MEDIA = re.compile(r"(?:Get|Set)(?:Volume|VolumeDB|Mute|Loudness|AVTransport|AVTransportURI|PlayMode|MediaInfo|"
+                    r"PositionInfo|TransportInfo|TransportSettings|DeviceCapabilities|ProtocolInfo|"
+                    r"NextAVTransportURI|CurrentTransportActions|CurrentConnectionI\w+|SearchCapabilities|"
+                    r"SortCapabilities|SystemUpdateID|VolumeDBRange)$")
 
 
 @dataclass
@@ -48,6 +53,11 @@ class Verdict:
         if self.answer == UNKNOWN and self.hints:
             return _WITH_HINTS
         return HEADLINES[self.answer]
+
+
+def _is_control(path: str) -> bool:
+    """Whole words only: /relay?turn=on and /setPower count, /assets/logo does not."""
+    return any(w.lower() in _CONTROL_WORDS for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", path))
 
 
 def _own(clues: list[Clue]) -> list[Clue]:
@@ -89,7 +99,7 @@ def _nearest_service(clues: Clues, *commands: Clue) -> tuple[str, str] | None:
         return services[0].value, "it is the only service of this maker in the app"
 
     def spots(clue: Clue) -> set[str]:
-        return clue.classes() | {p["file"] for p in clue.places if "class" not in p}
+        return clue.classes | {p["file"] for p in clue.places if "class" not in p}
 
     command_spots = set().union(*(spots(c) for c in commands))
     for reason, score in (
@@ -106,22 +116,23 @@ def decide(clues: Clues, app: Manifest, blind_spots: list[str]) -> Verdict:
     permissions = app.permissions
     services = _own(clues.of("upnp_service"))
     commands = [c for c in clues.of("command") if c.detail.get("confirmed")]
-    discovery = _own(clues.of("mdns")) + clues.of("ssdp_target")
+    own_commands = [c for c in commands if not _MEDIA.match(c.value)]
+    discovery = _own(clues.of("mdns")) + _own(clues.of("ssdp_target"))
     # Scrambled apps often bundle their UPnP library under a random name, so a network
     # search found in *any* code counts once the maker's own service names are present.
     search = clues.of("ssdp", library=True)
     endpoints = [c for c in clues.of("local_url") if not c.detail.get("fixed_address")]
-    control = [c for c in endpoints if _CONTROL_PATH.search(c.detail.get("path") or "")]
+    control = [c for c in endpoints if _is_control(c.detail.get("path") or "")]
     udp = clues.of("udp_broadcast")
     cautions = _cautions(clues, commands + control + endpoints)
-    tied = _tied_encryption(clues, commands + control + endpoints + discovery)
+    tied = _tied_encryption(clues, commands + control + endpoints + discovery + services)
 
-    if services and commands and search:
+    if services and own_commands and search:
         reasons = [
             f"The app looks for the device on your own Wi-Fi ({search[0].value}).",
             f"It knows {len(services)} home-network service(s) of this maker, such as {services[0].value}.",
-            f"It calls {len(commands)} device command(s) by name, such as "
-            + ", ".join(c.value for c in commands[:3]) + ".",
+            f"It calls {len(own_commands)} device command(s) by name, such as "
+            + ", ".join(c.value for c in own_commands[:3]) + ".",
         ]
         if tied:
             return Verdict(LOCKED, reasons + [_tied_text(tied)], cautions=cautions)
@@ -148,7 +159,7 @@ def decide(clues: Clues, app: Manifest, blind_spots: list[str]) -> Verdict:
         hints.append(f"it sends messages to everything on your Wi-Fi ({udp[0].value})")
     maker = ".".join(app.package.split(".")[:2]) + "."
     bluetooth = [c for c in _own(clues.of("bluetooth_id"))
-                 if any(cls.startswith(maker) for cls in c.classes())]
+                 if any(cls.startswith(maker) for cls in c.classes)]
     if bluetooth and any("BLUETOOTH" in p for p in permissions):
         hints.append(f"it has {len(bluetooth)} Bluetooth ID(s) of its own")
 
@@ -156,9 +167,14 @@ def decide(clues: Clues, app: Manifest, blind_spots: list[str]) -> Verdict:
         return Verdict(LOCKED, ["Signs of a direct link: " + "; ".join(hints) + ".", _tied_text(tied)],
                        cautions=cautions)
 
-    cloud = clues.of("iot_cloud") + clues.of("mqtt_topic")
+    # Message topics alone prove nothing: chat apps use them too.
+    cloud = clues.of("iot_cloud") + [c for c in clues.of("mqtt_topic") if c.value.startswith("$aws/things")]
+    # Too weak to be a hint, but enough to forbid "probably not".
+    traces = (commands + search + clues.of("upnp_library", library=True)
+              + [c for c in clues.of("local_url")
+                 if c.detail.get("fixed_address") and not c.detail.get("loopback")])
     adds_devices = any("CHANGE_WIFI_STATE" in p or "BLUETOOTH" in p for p in permissions)
-    if cloud and adds_devices and not hints and not blind_spots:
+    if cloud and adds_devices and not hints and not traces and not blind_spots:
         return Verdict(CLOUD, [
             f"Device messages go through an online service ({cloud[0].value}).",
             "We found no sign of a direct link to the device on your home network.",
@@ -172,8 +188,10 @@ def decide(clues: Clues, app: Manifest, blind_spots: list[str]) -> Verdict:
         if not (commands or control):
             missing.append("We did not see a command it sends directly to the device.")
     elif cloud and adds_devices:
-        missing.append(f"The app uses an online device service ({cloud[0].value}), but parts of the app "
-                       "could not be read, so a direct link cannot be ruled out.")
+        why = (f"it also has traces of home-network control ({traces[0].value})" if traces
+               else "parts of the app could not be read")
+        missing.append(f"The app uses an online device service ({cloud[0].value}), but {why}, "
+                       "so a direct link cannot be ruled out.")
     else:
         cautions = []  # nothing here concerns a device, so warnings would only confuse
         missing.append("We found no sign that this app talks directly to a device in your home. Either it "
@@ -183,8 +201,8 @@ def decide(clues: Clues, app: Manifest, blind_spots: list[str]) -> Verdict:
 
 def _tied_encryption(clues: Clues, local: list[Clue]) -> list[Clue]:
     """Encryption, or a per-device key, used in the very same class that talks to the device."""
-    where = set().union(*(c.classes() for c in local)) if local else set()
-    return [c for c in clues.of("encryption") + clues.of("key_word") if c.classes() & where]
+    where = set().union(*(c.classes for c in local)) if local else set()
+    return [c for c in clues.of("encryption") + clues.of("key_word") if c.classes & where]
 
 
 def _tied_text(tied: list[Clue]) -> str:
@@ -197,7 +215,7 @@ def _cautions(clues: Clues, local: list[Clue]) -> list[str]:
     tied = _tied_encryption(clues, local)
     other = [c for c in clues.of("encryption") if c not in tied]
     if other:
-        cls = sorted(other[0].classes())
+        cls = sorted(other[0].classes)
         out.append(f"The app uses encryption ({other[0].value}) somewhere else"
                    + (f", in {cls[0]}" if cls else "")
                    + ". It may be for Wi-Fi setup or the online account; we could not tell.")
