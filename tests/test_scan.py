@@ -300,7 +300,7 @@ def test_archive_limits(tmp_path, monkeypatch):
         with zipfile.ZipFile(outer, "w") as archive:
             archive.write(make_app(tmp_path / "shell.apk", {"com.a.B": {"c": []}}), "shell.apk")
             archive.write(inner, "base.apk")
-        inner = str(outer.rename(tmp_path / "base.apk"))
+        inner = str(outer.replace(tmp_path / "base.apk"))
     report = scan(inner)
     assert any("nested too deeply" in s for s in report.skipped)
 
