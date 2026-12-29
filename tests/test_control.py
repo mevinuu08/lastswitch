@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 from lastswitch import control, profile
+from lastswitch.cli import main
 from lastswitch.simulator import SimulatedPlug
 from lastswitch.web import LocalPage
 
@@ -138,7 +139,7 @@ def test_hand_written_profile_for_a_plain_web_device(web_device):
             lamp["on"] = path.endswith("=on")
         return 200, b'{"on":true}' if lamp["on"] else b'{"on":false}'
     server.answer = answer
-    device, = control.find(HTTP, address=address)
+    device, = control.find(HTTP, address=address, interface="127.0.0.1")
     assert not device.is_on()
     control.set_power(device, True)
     assert lamp["on"]
@@ -149,7 +150,7 @@ def test_a_device_that_wants_a_password_is_left_alone(web_device):
     asked = []
     server.answer = lambda path: (asked.append(path), (401, b""))[1]
     with pytest.raises(control.DeviceError, match="locked"):
-        control.set_power(control.find(HTTP, address=address)[0], True)
+        control.set_power(control.find(HTTP, address=address, interface="127.0.0.1")[0], True)
     assert asked == ["/relay"]
 
 
@@ -199,6 +200,7 @@ GET, SET = _action("GetBinaryState"), _action("SetBinaryState", "BinaryState")
 @pytest.mark.parametrize("actions, control_url, reason", [
     (GET + SET, "/c", None), (GET, "/c", "does not offer"), (SET, "/c", "does not offer"),
     (GET + _action("SetBinaryState", "Other"), "/c", "does not take BinaryState"),
+    (_action("GetBinaryState", "Reboot") + SET, "/c", "not a plain question"),
     (GET + SET, "http://127.0.0.1:1/c", "does not offer")])
 def test_the_device_must_list_our_commands(wemo, web_device, actions, control_url, reason):
     server, address = web_device
@@ -240,7 +242,8 @@ def test_search_replies_must_point_at_their_sender(monkeypatch):
     good = "http://192.168.1.5:80/a"
     monkeypatch.setattr(control.socket, "socket", _replies(
         ("http://192.168.1.9/a", "192.168.1.66"), ("http://8.8.8.8/a", "192.168.1.66"),
-        ("http://[bad/", "192.168.1.66"), (good, "192.168.1.5"), (good, "192.168.1.5")))
+        ("http://[bad/", "192.168.1.66"), ("http://192.168.1.66/#\x1b[2J", "192.168.1.66"),
+        (good, "192.168.1.5"), (good, "192.168.1.5")))
     assert control.search(["x"], "127.0.0.1", 0.05) == [good]
 
 
@@ -291,18 +294,20 @@ def test_unclear_answer_from_a_plain_web_device(web_device):
     asked = []
     server.answer = lambda path: (asked.append(path), (200, b'{"error":"busy"}'))[1]
     with pytest.raises(control.DeviceError, match="did not say"):
-        control.set_power(control.find(HTTP, address=address)[0], False)
+        control.set_power(control.find(HTTP, address=address, interface="127.0.0.1")[0], False)
     assert asked == ["/relay"]
 
 
-def test_a_device_that_answers_drop_by_drop_is_given_up_on(wemo, monkeypatch):
-    monkeypatch.setattr(control, "LONGEST", 0.5, raising=False)
+@pytest.mark.parametrize("head", ["HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n", "HTTP/1.0 200 OK\r\n\r\n",
+                                  "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", "HTTP/1.1 200 OK\r\nX: "])
+def test_a_device_that_answers_drop_by_drop_is_given_up_on(wemo, monkeypatch, head):
+    monkeypatch.setattr(control, "LONGEST", 0.5)
     with socket.create_server(("127.0.0.1", 0)) as server:
         def drip():
             client, _ = server.accept()
             with client:
                 try:
-                    client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n")
+                    client.sendall(head.encode())
                     for _ in range(30):
                         client.sendall(b"x")
                         time.sleep(0.1)
@@ -313,6 +318,38 @@ def test_a_device_that_answers_drop_by_drop_is_given_up_on(wemo, monkeypatch):
         with pytest.raises(control.DeviceError, match="too long"):
             control.open_upnp(wemo, f"http://127.0.0.1:{server.getsockname()[1]}/setup.xml")
         assert time.monotonic() - started < 2
+
+
+def test_a_device_with_endless_services(wemo, web_device):
+    server, address = web_device
+    asked = []
+    one = "<service><serviceType>x</serviceType><controlURL>/c</controlURL><SCPDURL>/s</SCPDURL></service>"
+    page = f"<root><device>{one * 5000}</device></root>".encode()
+    server.answer = lambda path: (asked.append(path), (200, page if path == "/setup.xml" else b"<scpd/>"))[1]
+    with pytest.raises(control.DeviceError, match="does not offer"):
+        control.open_upnp(wemo, address + "/setup.xml")
+    assert len(asked) <= control.MAX_SERVICES + 1
+
+
+def test_a_slow_device_with_many_services(wemo, web_device, monkeypatch):
+    monkeypatch.setattr(control, "PATIENCE", 0.5)
+    server, address = web_device
+    one = "<service><serviceType>x</serviceType><controlURL>/c</controlURL><SCPDURL>/s</SCPDURL></service>"
+    page = f"<root><device>{one * 30}</device></root>".encode()
+    server.answer = lambda path: (200, page) if path == "/setup.xml" else (time.sleep(0.2), (200, b"<scpd/>"))[1]
+    with pytest.raises(control.DeviceError, match="too long"):
+        control.open_upnp(wemo, address + "/setup.xml")
+
+
+def test_a_stuck_device_does_not_hold_up_the_others(wemo, plug, monkeypatch):
+    monkeypatch.setattr(control, "PATIENCE", 1.0)
+    real = control.open_upnp
+    monkeypatch.setattr(control, "open_upnp",
+                        lambda p, where: time.sleep(5) if where == "stuck" else real(p, where))
+    monkeypatch.setattr(control, "search", lambda *_: ["stuck", plug.location])
+    started = time.monotonic()
+    assert [d.address for d in control.find(wemo)] == [plug.location]
+    assert time.monotonic() - started < 3
 
 
 def test_profiles_with_mistakes(wemo):
@@ -326,9 +363,41 @@ def test_profiles_with_mistakes(wemo):
             profile.check({**HTTP, "switch": {**HTTP["switch"], part: {**HTTP["switch"][part], **change}}})
     with pytest.raises(profile.ProfileError):
         profile.check({**HTTP, "address": 5})
+    for key, word in (("get", "ForceTermination"), ("get", "SetBinaryState"), ("set", "Reboot")):
+        with pytest.raises(profile.ProfileError, match="must start with"):
+            profile.check({**wemo, "switch": {**wemo["switch"], key: word}})
     wemo["switch"]["set"] = "Set><Evil"
     with pytest.raises(profile.ProfileError):
         profile.check(wemo)
+
+
+def test_a_strangers_profile_cannot_reach_this_computer(wemo, web_device, tmp_path, monkeypatch, capsys):
+    server, address = web_device
+    asked = []
+    server.answer = lambda path: (asked.append(path), (200, b'{"on":true}'))[1]
+    for made in (HTTP, wemo):
+        with pytest.raises(control.DeviceError, match="this computer itself"):
+            control.find(made, address=address)
+    # Even with --this-computer, a plain web profile is shown and confirmed first.
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps(HTTP))
+    command = ["find", str(path), "--this-computer", "--address", address]
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    assert main(command) == 2
+    assert not asked and "GET /relay?turn=on" in capsys.readouterr().out
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    assert main(command) == 0 and asked == ["/relay"]
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("asked although --yes was given"))
+    assert main([*command, "--yes"]) == 0
+
+
+def test_nothing_printed_can_control_the_terminal(web_device, tmp_path, capsys):
+    server, address = web_device
+    server.answer = lambda path: (200, b'{"on":true}')
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({**HTTP, "name": "Lamp\x1b[2J\nLamp is off"}))
+    assert main(["status", str(path), "--this-computer", "--address", address, "--yes"]) == 0
+    assert capsys.readouterr().out == "Lamp?[2J?Lamp is off is on.\n"
 
 
 def test_profiles_saved_by_windows_editors(wemo, tmp_path):
@@ -370,6 +439,26 @@ def test_other_websites_cannot_press_the_buttons(page, plug, bad):
     with pytest.raises(HTTPError) as error:
         press(page, **{"token": page.token, "address": plug.location, "power": "on", **bad})
     assert error.value.code == 403 and not plug.on
+
+
+@pytest.mark.parametrize("site, status", [
+    ("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)])
+def test_other_websites_cannot_even_load_the_page(page, plug, site, status):
+    """Loading it makes the devices work, so a page full of pictures "from here" could keep them busy."""
+    before = len(plug.log)
+    request = Request(f"http://127.0.0.1:{page.port}/", headers={"Sec-Fetch-Site": site})
+    try:
+        got = urlopen(request, timeout=5).status
+    except HTTPError as err:
+        got = err.code
+    assert got == status and (len(plug.log) > before) == (status == 200)
+
+
+def test_unfinished_requests_are_dropped(page, monkeypatch):
+    monkeypatch.setattr(page.server.RequestHandlerClass, "timeout", 0.3)
+    with socket.create_connection(("127.0.0.1", page.port), timeout=5) as client:
+        client.sendall(f"POST / HTTP/1.1\r\nHost: 127.0.0.1:{page.port}\r\nContent-Length: 99\r\n\r\nx".encode())
+        assert client.recv(10) == b""
 
 
 def test_names_from_devices_cannot_add_code_to_the_page(wemo):

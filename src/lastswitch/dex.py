@@ -14,7 +14,9 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
-MAX_NAME = 300  # longer class or function names are cut
+MAX_NAME = 300       # longer class or function names are cut
+MAX_USES = 400_000   # places remembered per file
+MAX_PASSED = 4       # functions remembered per place
 
 # Length of every Dalvik instruction in 16-bit units, indexed by opcode.
 _UNITS = [1] * 256
@@ -40,7 +42,7 @@ class DexError(ValueError):
     """The file is not a dex file this reader understands."""
 
 
-@dataclass
+@dataclass(slots=True)
 class Use:
     """One place in the code where a string appears."""
 
@@ -84,15 +86,20 @@ class Dex:
                 if start + count * size > len(data):
                     raise DexError("damaged dex file: a table is larger than the file")
             self.strings = []
-            left = 2 * len(data)  # real files never use the same bytes for many strings
+            # Real files never use the same bytes for many strings. The 40 is what Python adds to each.
+            left = 3 * len(data) + 100_000
             for i in range(self._nstr):
                 self.strings.append(self._read_string(i))
-                left -= len(self.strings[-1])
+                left -= len(self.strings[-1]) + 40
                 if left < 0:
                     raise DexError("damaged dex file: the strings overlap")
+            self._names: dict[int, str] = {}
+            self._uses = 0
             self.damaged = 0  # classes that could not be read
             self.lookups: set[str] = set()  # see _is_lookup; filled by find_uses
             self._types = struct.unpack_from(f"<{self._ntype}I", data, self._otype)
+        except DexError:
+            raise
         except (struct.error, IndexError, ValueError) as err:
             raise DexError(f"damaged dex file: {err}") from err
 
@@ -105,7 +112,10 @@ class Dex:
         return data[pos:data.index(b"\0", pos)].decode("utf-8", "replace")
 
     def type_name(self, index: int) -> str:
-        return _pretty(self.strings[self._types[index]])[:MAX_NAME]
+        name = self._names.get(index)
+        if name is None:
+            name = self._names[index] = _pretty(self.strings[self._types[index]][:MAX_NAME])
+        return name
 
     def class_names(self) -> list[str]:
         names = []
@@ -158,6 +168,12 @@ class Dex:
         if self._budget < 0:
             raise DexError("this file sends the reader in circles")
 
+    def _remember(self, uses: dict[int, list[Use]], string: int, use: Use) -> None:
+        self._uses += 1
+        if self._uses > MAX_USES:
+            raise DexError("far too many texts in the code")
+        uses.setdefault(string, []).append(use)
+
     def _walk_class(self, cls: str, pos: int, statics: int, wanted: set[int],
                     uses: dict[int, list[Use]]) -> None:
         data = self.data
@@ -205,7 +221,7 @@ class Dex:
                 string = int.from_bytes(data[pos:pos + size], "little")
                 if string in wanted:
                     name = self._field(fields[n])[1]
-                    uses.setdefault(string, []).append(Use(cls, f"field {name}"))
+                    self._remember(uses, string, Use(cls, f"field {name}"))
             pos += size
 
     def _walk_code(self, cls: str, method: int, code: int, wanted: set[int],
@@ -239,7 +255,7 @@ class Dex:
                 held.pop(data[pos + 1], None)
                 if string in wanted:
                     use = Use(cls, name)
-                    uses.setdefault(string, []).append(use)
+                    self._remember(uses, string, use)
                     held[data[pos + 1]] = use
             elif held and (0x6E <= op <= 0x72 or 0x74 <= op <= 0x78):
                 target = struct.unpack_from("<H", data, pos + 2)[0]
@@ -249,15 +265,16 @@ class Dex:
                 else:
                     first = struct.unpack_from("<H", data, pos + 4)[0]
                     regs = range(first, first + data[pos + 1])
+                    self._spend(len(regs))
                 for reg in regs:
-                    if reg in held:
+                    if reg in held and len(held[reg].passed_to) < MAX_PASSED:
                         called = ".".join(self._method(target))
                         held[reg].passed_to.append(called)
                         if called not in self.lookups and self._is_lookup(target):
                             self.lookups.add(called)
             elif held and op in (0x5B, 0x69):  # stored into an object / static field
                 reg = data[pos + 1] & 15 if op == 0x5B else data[pos + 1]
-                if reg in held:
+                if reg in held and len(held[reg].passed_to) < MAX_PASSED:
                     owner, field_name = self._field(
                         struct.unpack_from("<H", data, pos + 2)[0])
                     held[reg].passed_to.append(f"{owner}.{field_name} (field)")

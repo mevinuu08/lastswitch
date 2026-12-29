@@ -16,7 +16,7 @@ import socket
 import threading
 import time
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 from xml.sax.saxutils import escape
@@ -25,7 +25,9 @@ from .profile import ProfileError, check
 
 GROUP, SSDP_PORT = "239.255.255.250", 1900
 TIMEOUT = 5.0         # longest silence
-LONGEST = 15.0        # longest whole answer, however slowly it drips in
+LONGEST = 8.0         # longest whole answer, however slowly it drips in
+PATIENCE = 12.0       # longest wait for all devices together
+MAX_SERVICES = 30     # real devices have about ten
 MAX_REPLY = 1_000_000
 MAX_FOUND = 60          # addresses taken from one search
 MAX_FOUND_PER_SENDER = 8
@@ -64,18 +66,21 @@ def request(method: str, url: str, body: str | None = None,
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     connection = http.client.HTTPConnection(host, port, timeout=TIMEOUT)
     too_slow = threading.Event()
+    line: list[socket.socket] = []  # http.client forgets its socket early, so keep our own
 
     def give_up() -> None:
         too_slow.set()
         try:
-            connection.sock.shutdown(socket.SHUT_RDWR)
-        except (AttributeError, OSError):
+            line[0].shutdown(socket.SHUT_RDWR)
+        except (IndexError, OSError):
             pass  # already closed
 
     timer = threading.Timer(LONGEST, give_up)
     timer.daemon = True
     timer.start()
     try:
+        connection.connect()
+        line.append(connection.sock)
         connection.request(method, path, body=body.encode("utf-8") if body is not None else None,
                            headers={"Connection": "close", **(headers or {})})
         reply = connection.getresponse()
@@ -91,6 +96,23 @@ def request(method: str, url: str, body: str | None = None,
     if len(data) > MAX_REPLY:
         raise DeviceError(f"{parts.netloc} sent far too much data")
     return reply.status, data
+
+
+def together(work: Callable, items: list) -> list:
+    """Do the same for several devices at once. Whoever is not ready in time gives None,
+    and is left behind: one bad device must not hold up the others, or the end of the program."""
+    results = [None] * len(items)
+
+    def run(n: int) -> None:
+        results[n] = work(items[n])
+
+    threads = [threading.Thread(target=run, args=(n,), daemon=True) for n in range(len(items))]
+    end = time.monotonic() + PATIENCE
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, end - time.monotonic()))
+    return list(results)
 
 
 def _xml(data: bytes, what: str) -> ET.Element:
@@ -157,7 +179,7 @@ def search(targets: list[str], interface: str | None = None, seconds: float = 3.
                 continue
             except OSError:
                 continue
-            match = re.search(r"(?im)^LOCATION:\s*(\S+)", data.decode("ascii", "replace"))
+            match = re.search(r"(?im)^LOCATION:[ \t]*([!-~]+)[ \t\r]*$", data.decode("ascii", "replace"))
             if not match or not data.startswith(b"HTTP/1."):
                 continue
             try:
@@ -296,7 +318,10 @@ def open_upnp(profile: dict, address: str) -> UpnpDevice:
     # Expected service first, then the others, as the original apps do.
     services.sort(key=lambda s: _text(s, "serviceType") != switch.get("service"))
     problem = ""
-    for service in services:
+    end = time.monotonic() + PATIENCE
+    for service in services[:MAX_SERVICES]:
+        if time.monotonic() > end:
+            raise DeviceError(f"the device at {address} took too long")
         kind = _text(service, "serviceType")
         try:
             control = urljoin(address, _text(service, "controlURL"))
@@ -315,12 +340,21 @@ def open_upnp(profile: dict, address: str) -> UpnpDevice:
         if switch["get"] in actions and switch["set"] in actions:
             inputs = [_text(a, "name") for a in _all(actions[switch["set"]], "argument")
                       if _text(a, "direction").lower() != "out"]
+            if any(_text(a, "direction").lower() == "in" for a in _all(actions[switch["get"]], "argument")):
+                problem = f" ({switch['get']} is not a plain question)"
+                continue
             if switch["argument"] not in inputs:
                 problem = f" ({switch['set']} does not take {switch['argument']})"
                 continue
             return UpnpDevice(one_line(_text(device, "friendlyName")) or "Unnamed device",
                               _text(device, "UDN") or address, address, kind, control, switch)
     raise DeviceError(f"the device at {address} does not offer {switch['get']} and {switch['set']}{problem}")
+
+
+def _not_this_computer(host: str, interface: str | None) -> None:
+    """A profile from a stranger must not talk to other programs on this computer."""
+    if host.startswith("127.") and not (interface or "").startswith("127."):
+        raise DeviceError(f"{host} is this computer itself; add --this-computer if you mean that")
 
 
 def find(profile: dict, address: str | None = None, interface: str | None = None,
@@ -336,9 +370,13 @@ def find(profile: dict, address: str | None = None, interface: str | None = None
             host = urlsplit(where).hostname
         except ValueError as err:
             raise DeviceError(f"{where} is not a proper address ({err})") from err
-        _home_address(host or where)
-        return [HttpDevice(profile.get("name") or where, where, where, profile["switch"])]
+        _not_this_computer(_home_address(host or where), interface)
+        return [HttpDevice(one_line(profile.get("name") or where), where, where, profile["switch"])]
     if address:
+        try:
+            _not_this_computer(urlsplit(address).hostname or "", interface)
+        except ValueError as err:
+            raise DeviceError(f"{address} is not a proper address ({err})") from err
         return [open_upnp(profile, address)]
 
     def attempt(location: str) -> UpnpDevice | None:
@@ -347,9 +385,7 @@ def find(profile: dict, address: str | None = None, interface: str | None = None
         except DeviceError:
             return None  # something else on the network answered
 
-    # At the same time, so that one slow device does not hold up the others.
-    with ThreadPoolExecutor(8) as pool:
-        opened = list(pool.map(attempt, search(profile["search"], interface, seconds, port)))
+    opened = together(attempt, search(profile["search"], interface, seconds, port))
     devices: dict[tuple, Device] = {}
     for device in opened:
         if device:  # two devices that claim the same id are both shown

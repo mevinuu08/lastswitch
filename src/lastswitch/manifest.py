@@ -6,6 +6,7 @@ import struct
 from dataclasses import dataclass, field
 
 MAX_PERMISSIONS = 2000
+MAX_SIZE = 10_000_000  # real ones stay far below 1 MB
 _VERSION_CODE, _VERSION_NAME, _NAME = 0x0101021B, 0x0101021C, 0x01010003
 
 
@@ -18,7 +19,9 @@ class Manifest:
 
 
 def _string_pool(data: bytes, base: int) -> list[str]:
-    count, _, flags, start = struct.unpack_from("<4I", data, base + 8)
+    size, count, _, flags, start = struct.unpack_from("<5I", data, base + 4)
+    if 28 + 4 * count > size:
+        raise IndexError("the string table is larger than its part of the file")
     utf8 = bool(flags & 0x100)
     out = []
     left = 2 * len(data)  # real files never use the same bytes for many strings
@@ -51,13 +54,15 @@ def parse_manifest(data: bytes) -> Manifest:
     found = Manifest()
     strings: list[str] = []
     ids: tuple[int, ...] = ()
+    if len(data) > MAX_SIZE:
+        return found
     try:
         pos = struct.unpack_from("<H", data, 2)[0]
         while pos + 8 <= len(data):
             kind, header, size = struct.unpack_from("<HHI", data, pos)
             if size < 8:
                 break
-            if kind == 0x0001:
+            if kind == 0x0001 and not strings:  # there is only one
                 strings = _string_pool(data, pos)
             elif kind == 0x0180:
                 ids = struct.unpack_from(f"<{(size - header) // 4}I", data, pos + header)

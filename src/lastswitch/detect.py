@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from .dex import Dex, Use
 
@@ -44,6 +45,7 @@ IOT_CLOUDS = {
 }
 
 
+@lru_cache(100_000)
 def is_library(cls: str) -> bool:
     return any(cls == p or cls.startswith(p + ".") for p in _LIBRARIES)
 
@@ -52,7 +54,6 @@ def is_library(cls: str) -> bool:
 
 URN = re.compile(r"urn:([A-Za-z0-9.-]+):(service|device):([A-Za-z0-9_.-]+)(?::(\d+))?")
 MDNS = re.compile(r"(?<![\w-])_([a-z0-9][a-z0-9-]{0,30})\._(tcp|udp)(?![\w-])", re.I)
-SSDP = re.compile(r"239\.255\.255\.250|M-SEARCH|ssdp:discover")
 SEARCH_TARGET = re.compile(r"(?<![A-Za-z])ST:\s*([^\s\"'\\%]+)")
 # http://%s:8090/info, ws://{ip}:80, http://192.168.1.1/setup
 LOCAL_URL = re.compile(
@@ -106,8 +107,9 @@ _BORING = re.compile(
     r"unicode\.org|oracle\.com|java\.com|sun\.com|polymer-project\.org|webcomponents\.org|"
     r"jsperf\.com|angularjs\.org|cordova\.io|phonegap\.com|bluetooth\.com)$", re.I)
 
-_PREFILTER = re.compile(
-    r"urn:|\._(?:tcp|udp)|239\.255|M-SEARCH|ssdp:|ST:|://|\.xml$|\.cgi$|upnp/|/", re.I)
+_PREFILTER = re.compile(r"urn:|\._(?:tcp|udp)|239\.255|M-SEARCH|ssdp:|ST:|\.(?:xml|cgi)$")
+_WORD = re.compile("|".join(f"(?{'i' if p.flags & re.I else ''}:{p.pattern})"
+                            for p in (VERB, CRYPTO, KEYWORD, UUID)))
 
 
 @dataclass
@@ -122,14 +124,21 @@ class Clue:
 
 
 MAX_PLACES = 8
+MAX_CLUES = 5000  # of one kind
 
 
 class Clues:
     def __init__(self) -> None:
         self._all: dict[tuple[str, str], Clue] = {}
+        self._count: Counter[str] = Counter()
 
     def add(self, kind: str, value: str, place: dict, **detail) -> None:
-        clue = self._all.setdefault((kind, value), Clue(kind, value, library=True))
+        clue = self._all.get((kind, value))
+        if clue is None:
+            if self._count[kind] >= MAX_CLUES:
+                return
+            self._count[kind] += 1
+            clue = self._all[kind, value] = Clue(kind, value, library=True)
         clue.detail.update({k: v for k, v in detail.items() if v is not None})
         if not place.get("library"):
             clue.library = False
@@ -145,7 +154,8 @@ class Clues:
         for key, clue in other._all.items():
             for place in clue.places:
                 self.add(*key, place, **clue.detail)
-            self._all[key].classes |= clue.classes
+            if key in self._all:
+                self._all[key].classes |= clue.classes
 
     def of(self, *kinds: str, library: bool = False) -> list[Clue]:
         """In a fixed order, so the same app always gets the same report."""
@@ -195,8 +205,7 @@ def _place(path: str, use: Use) -> dict:
 
 
 def _interesting(text: str) -> bool:
-    return bool(VERB.match(text) or CRYPTO.match(text) or KEYWORD.match(text) or UUID.match(text)
-                or _PREFILTER.search(text))
+    return "/" in text or bool(_WORD.match(text) or _PREFILTER.search(text))
 
 
 def _command_functions(dex: Dex, uses: dict[int, list[Use]]) -> set[str]:
@@ -254,7 +263,7 @@ def network_text(text: str, place: dict, clues: Clues) -> None:
         for name, proto in MDNS.findall(text):
             clues.add("mdns", f"_{name.lower()}._{proto.lower()}", place,
                       standard=name.lower() in STANDARD_MDNS)
-    if SSDP.search(text):
+    if "239.255.255.250" in text or "M-SEARCH" in text or "ssdp:discover" in text:
         clues.add("ssdp", "SSDP network search", place)
     if "ST:" in text:
         for target in SEARCH_TARGET.findall(text):
@@ -298,15 +307,18 @@ def scan_text(path: str, data: bytes, clues: Clues) -> None:
     text = data.decode("utf-8", "replace")
     place = {"file": path}
     network_text(text, place, clues)
-    words = {m.group(2) for m in QUOTED_VERB.finditer(text)}
+    # Again plain checks first: most files have none of these.
+    words = {m.group(2) for m in QUOTED_VERB.finditer(text)} if "Get" in text and "Set" in text else set()
     for word in words:
         # In a script, only a matching Get/Set pair is telling enough.
         if ("Set" + word[3:]) in words and ("Get" + word[3:]) in words:
             clues.add("command", word, place)
-    for port in UDP_JS.findall(text):
-        clues.add("udp_broadcast", f"UDP port {port}", place, port=port)
-    for topic in QUOTED_TOPIC.findall(text):
-        clues.add("mqtt_topic", topic, place)
+    if ".255" in text:
+        for port in UDP_JS.findall(text):
+            clues.add("udp_broadcast", f"UDP port {port}", place, port=port)
+    if "subscribe" in text or "publish" in text:
+        for topic in QUOTED_TOPIC.findall(text):
+            clues.add("mqtt_topic", topic, place)
     for word in QUOTED_KEY.findall(text):
         clues.add("key_word", word, place)
 

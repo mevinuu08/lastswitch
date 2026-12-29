@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import socket
 import struct
+import sys
 import threading
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -121,6 +122,8 @@ class SimulatedPlug:
     def __enter__(self) -> SimulatedPlug:
         self._ssdp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._ssdp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if sys.platform == "darwin":  # a Mac also wants this, or any other program using the port blocks us
+            self._ssdp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
         self._ssdp.bind(("", self.ssdp_port))
         self._ssdp.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
                               struct.pack("4s4s", socket.inet_aton(GROUP), socket.inet_aton(self.host)))

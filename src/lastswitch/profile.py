@@ -87,6 +87,9 @@ def check(profile: object) -> None:
         for key in ("get", "set", "argument"):
             if not re.fullmatch(r"[A-Za-z_][\w.-]*", switch[key]):
                 raise ProfileError(f"switch.{key} should be a single word, not {switch[key]!r}")
+        # A shared profile must not smuggle in a command that changes something as a "question".
+        if not re.fullmatch(r"Get[A-Z]\w*", switch["get"]) or not re.fullmatch(r"Set[A-Z]\w*", switch["set"]):
+            raise ProfileError("switch.get must start with Get, and switch.set with Set")
         search = profile.get("search")
         if not isinstance(search, list) or not search or not all(
                 isinstance(s, str) and re.fullmatch(r"[!-~]+", s) for s in search):

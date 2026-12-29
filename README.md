@@ -85,10 +85,12 @@ Do not factory-reset a device whose servers are gone. You may not be able to con
 
 - Break locks, guess passwords, extract secret keys or get around encryption.
 - Contact anything outside your home network.
+- Use a profile with plain web addresses before showing you what it will send and asking.
 - Send a UPnP device a command that the device does not itself say it has. (Devices with plain web addresses cannot
   say, so they get exactly what you write in the profile.)
 
-Use it only with devices that are yours.
+Use it only with devices that are yours. Be careful with profiles from strangers: a profile decides which commands
+are sent, so read it first.
 
 ## What doesn't work yet
 

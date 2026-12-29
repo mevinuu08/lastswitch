@@ -24,7 +24,8 @@ _QUIET = ("cloud_host", "key_word", "device_path", "upnp_library")
 
 
 def _say(text: str = "") -> None:
-    print(text)
+    """Everything printed goes through here: no app, device or profile can send terminal codes."""
+    print("\n".join("".join(c if c.isprintable() else "?" for c in line) for line in text.split("\n")))
 
 
 def _tool() -> str:
@@ -110,10 +111,39 @@ def _scan(args: argparse.Namespace) -> int:
     return 0
 
 
-def _find(args: argparse.Namespace) -> list[control.Device]:
+def _ask_first(loaded: dict, address: str | None) -> None:
+    """A plain web device cannot say which commands it has, so a person has to look."""
+    _say(f"This profile will use {address}:")
+    for word, key in (("read", "read"), ("on", "on"), ("off", "off")):
+        part = loaded["switch"][key]
+        _say(f"  {word + ':':6}{part.get('method', 'GET')} {part['path']} {part.get('body', '')}".rstrip())
+    try:
+        answer = input("Is that right for your device? Type yes to go on (--yes skips this question): ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        raise control.DeviceError("nothing was sent")
+
+
+def _load(args: argparse.Namespace) -> dict:
     loaded = profile.load(args.profile)
+    if loaded["route"] == "http" and not args.yes:
+        _ask_first(loaded, args.address or loaded.get("address"))
+        args.yes = True  # once per run
+    return loaded
+
+
+def _find(args: argparse.Namespace) -> list[control.Device]:
+    loaded = _load(args)
     interface = "127.0.0.1" if args.this_computer else args.interface
     return control.find(loaded, args.address, interface, args.seconds)
+
+
+def _state(device: control.Device) -> str:
+    try:
+        return "on" if device.is_on() else "off"
+    except control.DeviceError as err:
+        return f"unknown: {err}"
 
 
 def _list(args: argparse.Namespace) -> int:
@@ -121,11 +151,8 @@ def _list(args: argparse.Namespace) -> int:
     if not devices:
         _say("No devices found. Check that the device is plugged in and on the same Wi-Fi as this computer.")
         return 1
-    for device in devices:
-        try:
-            state = "on" if device.is_on() else "off"
-        except control.DeviceError as err:
-            state = f"unknown: {err}"
+    for device, state in zip(devices, control.together(_state, devices), strict=True):
+        state = state or "unknown: it did not answer in time"
         _say(f"{device.name} is {state}\n    id {one_line(device.id)}\n    at {device.address}")
     return 0
 
@@ -151,7 +178,7 @@ def _switch(args: argparse.Namespace) -> int:
 
 def _web(args: argparse.Namespace) -> int:
     from .web import LocalPage
-    profile.load(args.profile)  # report mistakes before starting
+    _load(args)  # report mistakes, and ask what must be asked, before starting
     page = LocalPage(lambda: _find(args), args.port)
     _say(f"Open http://127.0.0.1:{page.port}/ in your browser. Press Ctrl+C to stop.")
     try:
@@ -198,6 +225,8 @@ def build_parser() -> argparse.ArgumentParser:
     network.add_argument("--interface", metavar="IP", help="this computer's address on the right network")
     network.add_argument("--this-computer", action="store_true",
                          help="only look on this computer (for the pretend plug)")
+    network.add_argument("--yes", action="store_true",
+                         help="do not ask before using a profile with plain web addresses")
     network.add_argument("--seconds", type=float, default=3.0, help="how long to search (default 3)")
 
     p = commands.add_parser("find", parents=[network], help="find devices on your Wi-Fi")

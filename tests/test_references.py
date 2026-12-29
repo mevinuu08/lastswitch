@@ -7,6 +7,7 @@
 
 import os
 import re
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -25,7 +26,10 @@ def test_pywemo_controls_the_pretend_plug(plug, ssdp_port, monkeypatch):
     # Keep pywemo on this computer: it must never reach a real device from a test.
     monkeypatch.setattr(ssdp, "interface_addresses", lambda: ["127.0.0.1"])
     monkeypatch.setattr(ssdp, "MULTICAST_PORT", ssdp_port)
-    devices = pywemo.discover_devices(timeout=1, max_entries=1)
+    if sys.platform == "darwin":  # there pywemo searches through the network card, never on this computer
+        devices = [pywemo.device_from_description(plug.location)]
+    else:
+        devices = pywemo.discover_devices(timeout=1, max_entries=1)
     assert [type(d).__name__ for d in devices] == ["Switch"]
     switch = devices[0]
     assert switch.name == plug.name

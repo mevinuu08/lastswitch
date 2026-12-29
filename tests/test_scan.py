@@ -344,6 +344,76 @@ def test_many_names_for_one_long_text(tmp_path):
         _string_pool(pool + bytes(4 * count) + b"\x01\xff\x7f" + text, 0)
 
 
+def test_many_string_tables_in_a_manifest():
+    """Each small part points at the same big table."""
+    part = struct.pack("<8I", 1, 32, 4_992, 0, 0, 0, 0, 2)
+    started = time.monotonic()
+    parse_manifest(struct.pack("<HHI", 3, 8, 8) + part * 3_000)
+    assert time.monotonic() - started < 1
+
+
+def _peak(work):
+    tracemalloc.start()
+    started = time.monotonic()
+    try:
+        work()
+        return tracemalloc.get_traced_memory()[1], time.monotonic() - started
+    finally:
+        tracemalloc.stop()
+
+
+def test_small_code_files_cannot_fill_the_memory():
+    # One text handed to thousands of functions, 255 slots at a time.
+    dex = bytearray(make_dex({"a.b.C": {"go": [("SetPower", LOOKUP), *[("x", None)] * 30_000]}}))
+    text = dex.index(b"\x1a\x00")
+    for at in range(text + 10, text + 10 + 4 * 30_000 - 6, 6):
+        dex[at:at + 6] = struct.pack("<BBHH", 0x77, 255, 0, 0)
+    reader = Dex(bytes(dex))
+    uses = {}
+    memory, seconds = _peak(lambda: uses.update(reader.find_uses(set(range(len(reader.strings))))))
+    assert memory < 5_000_000 and seconds < 3
+    assert all(len(u.passed_to) <= 4 for places in uses.values() for u in places)
+
+    # Millions of empty texts.
+    count = 1_000_000
+    head = bytearray(b"dex\n035\0" + bytes(0x70 - 8))
+    struct.pack_into("<12I", head, 0x38, count, 0x70, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    with pytest.raises(DexError, match="overlap"):
+        Dex(bytes(head) + struct.pack("<I", 0x70 + 4 * count) * count + bytes(8))
+
+
+def test_code_and_clue_limits(tmp_path, monkeypatch):
+    monkeypatch.setattr("lastswitch.scan.MAX_CODE", 5_000)
+    path = make_app(tmp_path / "x.apk", ACME_LAMP, files={
+        "classes2.dex": make_dex(ACME_LAMP) + bytes(5_000), "classes3.dex": b"nonsense"})
+    report = scan(path)
+    assert report.verdict.answer == LIKELY
+    assert report.blind_spots == ["classes2.dex (too much code)", "classes3.dex (not a dex file)"]
+    clues = Clues()
+    scan_text("a.js", "".join(f"urn:a:service:s{n}:1 " for n in range(6_000)).encode(), clues)
+    assert len(clues.all()) == 5_000
+
+
+def test_a_huge_list_of_files_is_not_loaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(appfile, "MAX_LIST", 5_000)
+    many = tmp_path / "many.apk"
+    with zipfile.ZipFile(many, "w") as archive:
+        for n in range(200):
+            archive.writestr(f"f{n}", b"")
+    with pytest.raises(AppFileError, match="too many"):
+        scan(str(many))
+    outer = make_app(tmp_path / "x.apk", ACME_LAMP, files={"more.apk": many.read_bytes()})
+    assert "more.apk" in scan(outer).skipped[0]
+
+
+def test_long_file_names_do_not_slow_the_scanner(tmp_path):
+    names = {("assembly" * 8_000)[:60_000] + str(n): b"" for n in range(20)}
+    app = make_app(tmp_path / "x.apk", ACME_LAMP, files=names)
+    started = time.monotonic()
+    scan(app)
+    assert time.monotonic() - started < 2
+
+
 def test_overlapping_manifest_attributes():
     good = make_manifest("com.a", ("p",))
     element = bytearray(good[-56:])

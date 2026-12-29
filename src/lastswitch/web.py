@@ -7,13 +7,14 @@ the Host header is checked, so another website open in the same browser cannot p
 from __future__ import annotations
 
 import secrets
+import sys
 import threading
 from collections.abc import Callable
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-from .control import Device, DeviceError, set_power
+from .control import Device, DeviceError, set_power, together
 
 _PAGE = """<!doctype html>
 <html lang="en">
@@ -44,6 +45,21 @@ button {{ font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; cursor: po
 """
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        if not isinstance(sys.exception(), OSError):  # a browser that hangs up early is normal
+            super().handle_error(request, client_address)
+
+
+def _state(device: Device) -> str:
+    try:
+        return "On" if device.is_on() else "Off"
+    except DeviceError as err:
+        return f"Not answering: {err}"
+
+
 class LocalPage:
     def __init__(self, finder: Callable[[], list[Device]], port: int = 8770):
         self._finder = finder
@@ -56,7 +72,7 @@ class LocalPage:
         class Handler(_Handler):
             owner = page
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.server = _Server(("127.0.0.1", port), Handler)
         self.port = self.server.server_address[1]
         self.search()
 
@@ -82,11 +98,8 @@ class LocalPage:
     def html(self) -> str:
         rows = []
         with self._lock:
-            for device in self.devices:
-                try:
-                    state = "On" if device.is_on() else "Off"
-                except DeviceError as err:
-                    state = f"Not answering: {err}"
+            for device, state in zip(self.devices, together(_state, self.devices), strict=True):
+                state = state or "Not answering"
                 rows.append(
                     f"<li><h2>{escape(device.name)}</h2><p>{escape(state)}</p>"
                     '<form method="post" action="/switch">'
@@ -100,19 +113,25 @@ class LocalPage:
 
 class _Handler(BaseHTTPRequestHandler):
     owner: LocalPage
+    timeout = 10  # seconds of silence before a connection is dropped
 
-    def _allowed_host(self) -> bool:
+    def _allowed(self) -> bool:
+        """Only our own page, opened by hand: no other site, not even to load a picture from us."""
+        if self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
+            return False
         port = self.owner.port
         return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
     def do_GET(self) -> None:
-        if not self._allowed_host():
+        if not self._allowed():
             return self._send(403, "Not allowed")
         if self.path != "/":
             return self._send(404, "Not found")
         self._send(200, self.owner.html(), "text/html")
 
     def do_POST(self) -> None:
+        if not self._allowed():
+            return self._send(403, "Not allowed")
         try:
             size = int(self.headers.get("Content-Length", 0))
         except ValueError:
@@ -120,7 +139,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not 0 <= size <= 10_000:
             return self._send(400, "Bad request")
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(size).decode("utf-8", "replace")).items()}
-        if not self._allowed_host() or not secrets.compare_digest(
+        if not secrets.compare_digest(
                 form.get("token", "").encode(), self.owner.token.encode()):
             return self._send(403, "Not allowed. Open the page again.")
         if self.path == "/search":
