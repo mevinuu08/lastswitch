@@ -1,11 +1,22 @@
-# LastSwitch
+<p align="center">
+  <img src="docs/images/banner.svg" alt="LastSwitch: keep using your smart devices after their maker switches off the servers" width="100%">
+</p>
 
-**Did the company behind your smart plug, light or speaker switch off its servers? This tool helps you find
-out whether the device can still be used at home, and lets you control it yourself: switch a plug on and off, or
-play music on a speaker.**
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows_%C2%B7_Mac_%C2%B7_Linux-16213a?style=flat-square" alt="Windows, Mac and Linux">
+  <img src="https://img.shields.io/badge/Python-3.11_or_newer-ffb84d?style=flat-square&labelColor=16213a" alt="Python 3.11 or newer">
+  <img src="https://img.shields.io/badge/account-none_needed-ffb84d?style=flat-square&labelColor=16213a" alt="No account needed">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-ffb84d?style=flat-square&labelColor=16213a" alt="MIT licence"></a>
+</p>
 
-- **Pure Jongo or another network speaker?** Start at [Speakers](#speakers). You don't need the old app.
-- **A plug, a light or something else?** Start at [Can my device be saved?](#1-can-my-device-be-saved)
+**Did the company behind your smart plug, light or speaker switch off its servers?** This tool helps you find out
+whether the device can still be used at home, and lets you control it yourself.
+
+| I have a speaker | I have a plug, a light or something else |
+|---|---|
+| Play songs and internet radio on a Pure Jongo or another network speaker. | Check whether it can still be used, then switch it on and off. |
+| You don't need the old app. | You need the maker's old Android app. |
+| **[Start with speakers →](#speakers)** | **[Check my device →](#1-can-my-device-be-saved)** |
 
 Many smart devices listen on your home Wi-Fi. They only *seem* dead because the maker's app insists on the
 maker's servers. LastSwitch talks to the device directly instead. It already knows the words speakers understand. For
@@ -13,6 +24,7 @@ other devices, it finds them by reading the maker's old app.
 
 It is free, collects nothing, needs no account, and never sends anything to the internet.
 
+> [!NOTE]
 > **Early version.** It has been tested with real apps, and with a *simulated* plug and speaker, but **not yet with
 > any real device**. See [What doesn't work yet](#what-doesnt-work-yet).
 
@@ -38,18 +50,30 @@ python3 lastswitch.py speaker find
 ```
 python3 lastswitch.py speaker play my-song.mp3
 ```
+
+**Prefer buttons?** This opens a small page that only your computer can reach:
+
 ```
-python3 lastswitch.py speaker volume 30
+python3 lastswitch.py speaker web my-music-folder
 ```
 
-There is also `pause`, `resume`, `stop` and `status`. `play` also takes the web address of an internet radio
-stream. With several speakers, add `--device "Kitchen"`; repeat it to let several play together (experimental).
+<p align="center">
+  <img src="docs/images/speakers.png" alt="The speaker page: choose speakers, a song or a radio address, and press Play, Pause, Stop, Quieter or Louder" width="440">
+  <br>
+  <sub>The speaker page, here with pretend speakers.</sub>
+</p>
+
+| Command | What it does |
+|---|---|
+| `speaker play my-song.mp3` | Plays a song. It also takes the web address of an internet radio stream. |
+| `speaker pause`, `resume`, `stop` | Pauses, carries on or stops the music. |
+| `speaker volume 30` | Sets the volume, from 0 to 100. |
+| `speaker status` | Tells you what the speaker is doing. |
+
+With several speakers, add `--device "Kitchen"`; repeat it to let several play together (experimental).
 [More about speakers](docs/speakers.md), including how to get a Jongo onto your Wi-Fi without the app.
 
 Not a Jongo? Add `--any-maker` to each command. It then also finds other makers' network speakers and TVs.
-
-Prefer buttons? `python3 lastswitch.py speaker web my-music-folder` opens a small page that only this computer can
-reach, with your songs, a box for radio addresses, and buttons for each speaker.
 
 No speaker at hand? Run `python3 lastswitch.py simulate --speaker`, and add `--this-computer` to the commands above.
 
@@ -112,7 +136,8 @@ that each is still the same one before using it. `find` always searches again. B
 Your computer and the device must be on the same Wi-Fi. If the search finds nothing but you know the device's
 address, add for example `--address http://192.168.1.50:49153/setup.xml`.
 
-Do not factory-reset a device whose servers are gone. You may not be able to connect it to Wi-Fi again.
+> [!WARNING]
+> Do not factory-reset a device whose servers are gone. You may not be able to connect it to Wi-Fi again.
 
 ## What it will not do
 
@@ -133,11 +158,16 @@ are sent, so read it first.
   much newer version. If you own a Jongo, please [tell us what happens](https://github.com/mevinuu08/lastswitch/issues).
 - **Playing on several speakers together is a careful guess**, based on another project's code. It has only been
   tried with pretend speakers.
+- **Only on and off** for plugs and lights. No dimming, colours, heating, timers or energy use.
+- **One song at a time** on speakers.
+- **It cannot connect a device to a new Wi-Fi network.**
+
+<details>
+<summary><b>More limits, and how well it has been tested</b></summary>
+
 - The pretend plug copies replies that other projects recorded from real
   Wemo plugs, and the independent [pywemo](https://github.com/pywemo/pywemo) library can control it. That is
   good evidence, not proof.
-- **Only on and off** for plugs and lights. No dimming, colours, heating, timers or energy use.
-- **One song at a time** on speakers.
 - **Automatic profiles only for UPnP devices** (the method Wemo uses). For devices with plain web addresses you
   [fill in the profile by hand](docs/profiles.md). Bluetooth, MQTT and private protocols are detected but cannot
   be controlled.
@@ -147,7 +177,8 @@ are sent, so read it first.
 - **"Locked" and "probably not" have only been tested with made-up apps.** A real locked device may be reported
   as "not enough evidence", or even as "likely yes" if the lock is hidden in another part of the app.
 - Apps made with Flutter, .NET or compiled React Native can only be partly read. The report says so.
-- It cannot connect a device to a new Wi-Fi network.
+
+</details>
 
 If you have a Wemo plug: [pywemo](https://github.com/pywemo/pywemo),
 [Wemo Ops Center](https://github.com/qrussell/wemo-ops-center) and
