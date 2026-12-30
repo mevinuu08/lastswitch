@@ -2,12 +2,7 @@
   <img src="docs/images/banner.svg" alt="LastSwitch: keep using your smart devices after their maker switches off the servers" width="100%">
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Windows_%C2%B7_Mac_%C2%B7_Linux-16213a?style=flat-square" alt="Windows, Mac and Linux">
-  <img src="https://img.shields.io/badge/Python-3.11_or_newer-ffb84d?style=flat-square&labelColor=16213a" alt="Python 3.11 or newer">
-  <img src="https://img.shields.io/badge/account-none_needed-ffb84d?style=flat-square&labelColor=16213a" alt="No account needed">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-ffb84d?style=flat-square&labelColor=16213a" alt="MIT licence"></a>
-</p>
+Windows, Mac and Linux · Python 3.11 or newer · no account needed · [MIT licence](LICENSE)
 
 **Did the company behind your smart plug, light or speaker switch off its servers?** This tool helps you find out
 whether the device can still be used at home, and lets you control it yourself.
@@ -16,7 +11,7 @@ whether the device can still be used at home, and lets you control it yourself.
 |---|---|
 | Play songs and internet radio on a Pure Jongo or another network speaker. | Check whether it can still be used, then switch it on and off. |
 | You don't need the old app. | You need the maker's old Android app. |
-| **[Start with speakers →](#speakers)** | **[Check my device →](#1-can-my-device-be-saved)** |
+| **[Start with speakers](#speakers)** | **[Check my device](#1-can-my-device-be-saved)** |
 
 Many smart devices listen on your home Wi-Fi. They only *seem* dead because the maker's app insists on the
 maker's servers. LastSwitch talks to the device directly instead. It already knows the words speakers understand. For
@@ -60,7 +55,7 @@ python3 lastswitch.py speaker web my-music-folder
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/speakers-dark.png">
-    <img src="docs/images/speakers.png" alt="The speaker page: choose speakers, a song or a radio address, and press Play, Pause, Stop, Quieter or Louder" width="520">
+    <img src="docs/images/speakers.png" alt="The speaker page. Kitchen is playing and lit up, with Pause, Stop and volume buttons. Next to it is a list of songs to click, and a box for internet radio." width="100%">
   </picture>
   <br>
   <sub>The speaker page, here with pretend speakers.</sub>

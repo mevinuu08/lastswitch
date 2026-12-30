@@ -57,16 +57,22 @@ def until(condition):
 def test_play_a_song_then_control_it(page, pair):
     kitchen, bedroom = pair
     html = press(page, "/play", speaker=kitchen.location, song="0", what="song")
-    assert "Kitchen: playing Two &amp; a half." in html and "Playing, volume 30" in html
+    assert "Kitchen: playing Two &amp; a half." in html and ">Playing: Two &amp; a half<" in html
+    assert html.count('class="lit"') == 1 and html.count('aria-current="true"') == 1
     assert kitchen.state == "PLAYING" and until(lambda: kitchen.heard == 5000)
     control = {"address": kitchen.location}
     press(page, "/control", what="louder", **control)
     press(page, "/control", what="louder", **control)
     press(page, "/control", what="quieter", **control)
     assert kitchen.volume == 35
-    assert "paused" in press(page, "/control", what="pause", **control)
-    assert "playing" in press(page, "/control", what="resume", **control)
-    press(page, "/control", what="stop", **control)
+    assert "Volume <b>35</b>" in page.html()
+    html = press(page, "/control", what="pause", **control)
+    assert "paused" in html and 'value="resume"' in html and 'value="pause"' not in html
+    assert 'class="lit"' not in html and "<span>Paused</span>" in html
+    html = press(page, "/control", what="resume", **control)
+    assert "playing" in html and 'value="pause"' in html and 'value="resume"' not in html
+    html = press(page, "/control", what="stop", **control)
+    assert 'value="stop"' not in html and "aria-current" not in html.split("</style>")[1]
     assert kitchen.state == "STOPPED" and not page._offered
     assert not [c for c in bedroom.log if c[0] in ("Play", "Stop", "Pause", "SetVolume", "SetAVTransportURI")]
 
@@ -78,8 +84,26 @@ def test_radio_on_both(page, pair):
     assert pair[0].uri == "http://radio.example/a?b=1&c=2" and pair[0].units
     assert 'value="http://radio.example/a?b=1&amp;c=2"' in html
     assert html.count("Together with ") == 1
-    assert "Together with Kitchen: pause and stop it there, volume 30" in html
+    assert "Together with Kitchen: pause and stop it there<" in html
+    assert html.count('class="lit"') == 2 and html.count('value="stop"') == 1  # only the leader can stop it
     assert "Together" not in press(page, "/control", address=pair[0].location, what="stop")
+
+
+def test_after_choosing_a_song_the_list_stays_where_it_was(page, pair):
+    line = http.client.HTTPConnection("127.0.0.1", page.port, timeout=5)
+    for form, place in (({"song": "1"}, "/#now"), ({"what": "radio", "radio": "http://radio.example/"}, "/"),
+                        ({"song": "99"}, "/")):
+        line.request("POST", "/play", urlencode({"token": page.token, "speaker": pair[0].location, **form}))
+        reply = line.getresponse()
+        reply.read()
+        assert (reply.status, reply.headers["Location"]) == (303, place)
+        assert page.html().count(' id="now"') == (place == "/#now")
+
+
+def test_a_speaker_in_an_unknown_state_can_still_be_stopped(page, pair):
+    pair[0].state = "CUSTOM"
+    html = page.html()
+    assert "Unknown (it said &quot;CUSTOM&quot;)" in html and 'value="stop"' in html and 'value="pause"' in html
 
 
 def test_enter_in_the_radio_box_plays_the_radio(page):

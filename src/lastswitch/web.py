@@ -31,78 +31,94 @@ _PAGE = """<!doctype html>
 <meta name="color-scheme" content="light dark">
 <title>{title}</title>
 <style>
+/* One idea: whatever is on is lit, like a lamp. Everything else stays plain. */
 :root {{
-  color-scheme: light dark; font: 1.0625rem/1.5 system-ui, sans-serif;
-  --page: #f3f5fa; --card: #fff; --text: #16213a; --quiet: #525f79; --edge: #d5dbe8; --line: #7b88a3;
-  --soft: #fff3df; --link: #9a5b00; --press: #eaeef6;
+  color-scheme: light dark; font: 1rem/1.45 "Helvetica Neue", Arial, "Liberation Sans", sans-serif;
+  --page: #fff; --ink: #161616; --quiet: #5a5a5a; --rule: #d4d4d4; --key: #e9e9e9; --press: #d8d8d8;
 }}
 @media (prefers-color-scheme: dark) {{
   :root {{
-    --page: #0d1424; --card: #16213a; --text: #eef2fb; --quiet: #b0bbd0; --edge: #2b3957; --line: #7486aa;
-    --soft: #3a3024; --link: #ffb84d; --press: #22304f;
+    --page: #171717; --ink: #f1f1f1; --quiet: #ababab; --rule: #3b3b3b; --key: #303030; --press: #424242;
   }}
 }}
-body {{
-  max-width: 36rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; background: var(--page); color: var(--text);
-}}
-header {{ display: flex; align-items: center; gap: .75rem; }}
-header svg {{ width: 3rem; flex: none; }}
-h1 {{ margin: 0; font-size: 1.75rem; line-height: 1.2; }}
-h2 {{ margin: 0; font-size: 1.2rem; overflow-wrap: anywhere; }}
-p {{ margin: .25rem 0 .75rem; }}
+body {{ max-width: 34rem; margin: 0 auto; padding: 1.25rem 0 3rem; background: var(--page); color: var(--ink); }}
+body:has(.music) {{ max-width: 68rem; }}
+header {{ display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 1.25rem; }}
+h1 {{ margin: 0; font-size: 1rem; }}
+h2, h3 {{ margin: 0; line-height: 1.15; overflow-wrap: anywhere; }}
+h2 {{ font-size: 1.25rem; }}
+h3 {{ font-size: 1rem; }}
+p {{ margin: 0; overflow-wrap: anywhere; }}
 ul {{ list-style: none; margin: 0; padding: 0; }}
-li, section {{
-  background: var(--card); border: 1px solid var(--edge); border-radius: 1rem; padding: 1.25rem; margin: 1rem 0;
-}}
-[role=status] {{
-  margin: 1rem 0; padding: .75rem 1.25rem; border-radius: 1rem; background: var(--soft); overflow-wrap: anywhere;
-}}
+[role=status] {{ padding: 1rem 1.25rem 0; }}
 [role=status]:empty {{ display: none; }}
-.state {{ color: var(--quiet); overflow-wrap: anywhere; }}
-.state::before {{
-  content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .5rem; border-radius: 50%;
-  border: 2px solid var(--line); vertical-align: .05em;
-}}
-.state.busy::before {{ background: #ffb84d; border-color: var(--link); }}
-.buttons {{ display: flex; flex-wrap: wrap; gap: .5rem; }}
 button {{
-  font: inherit; font-weight: 600; min-height: 2.75rem; padding: .4rem 1rem; cursor: pointer;
-  color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: .625rem;
+  font: inherit; font-weight: 700; min-width: 2.75rem; min-height: 2.75rem; padding: .25rem 1rem; cursor: pointer;
+  color: var(--ink); background: var(--key); border: 0; border-radius: 3px;
 }}
 button:hover {{ background: var(--press); }}
-button.main {{ color: #16213a; background: #ffb84d; border-color: #b97a1c; }}
-button.main:hover {{ background: #ffc977; }}
-button:active {{ translate: 0 1px; }}
-fieldset {{ display: flex; flex-wrap: wrap; gap: .5rem; border: 0; margin: .75rem 0 0; padding: 0; }}
-legend {{ padding: 0; margin-bottom: .25rem; }}
-legend, .field label {{ font-size: .9375rem; color: var(--quiet); }}
-.pick {{
-  display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; box-sizing: border-box; padding: 0 1rem;
-  border: 1px solid var(--line); border-radius: .625rem; cursor: pointer; overflow-wrap: anywhere;
+button.main {{ color: var(--page); background: var(--ink); }}
+:focus-visible {{ outline: 3px solid var(--ink); outline-offset: 2px; }}
+.devices {{ margin-top: 1.25rem; border-bottom: 1px solid var(--rule); }}
+.devices > li {{
+  display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; padding: 1.25rem;
+  border-top: 1px solid var(--rule);
 }}
-.pick:has(:checked) {{ background: var(--soft); border-color: var(--link); }}
-.pick input {{ width: 1.1rem; height: 1.1rem; margin: 0; flex: none; accent-color: var(--link); }}
-.field {{ display: grid; grid-template-columns: 1fr auto; gap: .25rem .5rem; margin: 1rem 0 0; }}
-.field label {{ grid-column: 1 / -1; }}
-.field :is(input, select) {{
-  font: inherit; min-width: 0; width: 100%; min-height: 2.75rem; box-sizing: border-box; padding: .4rem .75rem;
-  color: var(--text); background: var(--page); border: 1px solid var(--line); border-radius: .625rem;
+.devices h2 {{ font-size: 2.125rem; letter-spacing: -.02em; }}
+.devices > .lit {{
+  --page: #ffd83d; --ink: #161616; --quiet: #3a3520; --rule: #ffd83d; --key: #e8bf1c; --press: #d6ae0c;
+  color-scheme: light; color: var(--ink); background: var(--page);
 }}
-:focus-visible {{ outline: 3px solid var(--link); outline-offset: 2px; }}
+.devices label {{ display: flex; align-items: center; gap: .75rem; cursor: pointer; }}
+.devices label input {{ width: 1.5rem; height: 1.5rem; margin: 0; flex: none; accent-color: var(--ink); }}
+.state {{ margin-top: .25rem; color: var(--quiet); }}
+.keys {{ display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: .75rem 1rem; }}
+.keys > :last-child {{ margin-inline-start: auto; }}
+.keys > * {{ display: flex; align-items: center; gap: 2px; }}
+.keys > * > :first-child {{ border-radius: 3px 0 0 3px; }}
+.keys > * > :last-child {{ border-radius: 0 3px 3px 0; }}
+.keys > * > :only-child {{ border-radius: 3px; }}
+.level {{
+  display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 7rem;
+  height: 2.75rem; padding: 0 .5rem; background: var(--key);
+}}
+.level b {{ font-variant-numeric: tabular-nums; }}
+.volume button {{ font-size: 1.375rem; line-height: 1; }}
+.music {{ padding: 2rem 1.25rem 0; }}
+.field {{ display: grid; grid-template-columns: 1fr auto; gap: .5rem 2px; margin: 1.25rem 0 1.75rem; }}
+.field > :first-child {{ grid-column: 1 / -1; }}
+.field input {{
+  font: inherit; min-width: 0; min-height: 2.75rem; box-sizing: border-box; padding: .25rem .75rem;
+  color: var(--ink); background: transparent; border: 1px solid var(--quiet); border-radius: 3px 0 0 3px;
+}}
+.field input::placeholder {{ color: var(--quiet); opacity: 1; }}
+.field button {{ border-radius: 0 3px 3px 0; }}
+.songs {{ margin-top: .5rem; border-top: 1px solid var(--rule); }}
+.songs li {{ border-bottom: 1px solid var(--rule); }}
+.songs button {{
+  display: flex; justify-content: space-between; gap: 1rem; width: 100%; padding: .625rem .75rem; border-radius: 0;
+  font-weight: 400; text-align: start; overflow-wrap: anywhere; background: none;
+}}
+.songs button:hover {{ background: var(--key); }}
+.songs button:focus-visible {{ outline-offset: -3px; }}
+.songs [aria-current] {{ font-weight: 700; scroll-margin: 40vh; }}
+@media (min-width: 52rem) {{
+  main:has(.music) {{ display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: start; }}
+  .music {{ padding-top: 1.25rem; }}
+  .songs {{ max-height: max(20rem, 100vh - 20rem); overflow-y: auto; }}
+}}
 </style>
 </head>
 <body>
 <header>
-<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#16213a"/>
-<path d="M11 31 32 13l21 18M16 28v22h32V28" fill="none" stroke="#ffb84d" stroke-width="4" stroke-linecap="round"
-stroke-linejoin="round"/><rect x="21" y="31" width="22" height="12" rx="6" fill="#ffb84d"/>
-<circle cx="37" cy="37" r="4" fill="#fff"/></svg>
 <h1>{title}</h1>
-</header>
-<p role="status">{message}</p>
-{content}
 <form method="post" action="/search"><input type="hidden" name="token" value="{token}">
 <button>Search again</button></form>
+</header>
+<p role="status">{message}</p>
+<main>
+{content}
+</main>
 </body>
 </html>
 """
@@ -123,9 +139,15 @@ def _state(device: Device) -> str:
         return f"Not answering: {err}"
 
 
-def _state_line(state: str | None) -> str:
-    busy = " busy" if (state or "").startswith(("On", "Playing", "Together")) else ""
-    return f'<p class="state{busy}">{escape(state or "Not answering")}</p>'
+def _row(state: str, heading: str, text: str, form: str) -> str:
+    """One device. It is lit when it is on."""
+    lit = ' class="lit"' if state.startswith(("On", "Playing", "Together")) else ""
+    return f'<li{lit}><div>{heading}<p class="state">{escape(text)}</p></div>{form}</li>'
+
+
+def _button(name: str, value: str, label: str, text: str, main: bool) -> str:
+    look = ' class="main"' if main else ""
+    return f'<button name="{name}" value="{value}"{look} aria-label="{escape(label)}">{text}</button>'
 
 
 class Page:
@@ -140,7 +162,8 @@ class Page:
         self.token = secrets.token_urlsafe(24)
         self.message = ""
         self.devices: list = []
-        self.actions: dict[str, Callable[[dict[str, list[str]]], None]] = {"/search": lambda form: self.search()}
+        self.actions: dict[str, Callable[[dict[str, list[str]]], str | None]] = {
+            "/search": lambda form: self.search()}
         page = self
 
         class Handler(_Handler):
@@ -204,15 +227,14 @@ class LocalPage(Page):
     def content(self) -> str:
         rows = []
         for device, state in zip(self.devices, together(_state, self.devices), strict=True):
-            name = escape(device.name)
-            rows.append(
-                f"<li><h2>{name}</h2>{_state_line(state)}"
-                f'<form method="post" action="/switch">{self.hidden(device.address)}'
-                '<div class="buttons">'
-                f'<button name="power" value="on" class="main" aria-label="Turn on {name}">Turn on</button>'
-                f'<button name="power" value="off" aria-label="Turn off {name}">Turn off</button>'
-                "</div></form></li>")
-        return f"<ul>{''.join(rows)}</ul>"
+            name, state = escape(device.name), state or "Not answering"
+            keys = "".join(
+                _button("power", power.lower(), f"Turn {power.lower()} {device.name}", power, state == power)
+                for power in ("On", "Off"))
+            rows.append(_row(
+                state, f"<h2>{name}</h2>", state, '<form method="post" action="/switch" class="keys">'
+                f"{self.hidden(device.address)}<div>{keys}</div></form>"))
+        return '<ul class="devices">' + "".join(rows) + "</ul>"
 
 
 class SpeakerPage(Page):
@@ -226,7 +248,7 @@ class SpeakerPage(Page):
         self.songs = songs or []
         self._names = _short_names(self.songs)
         self._chosen: list[str] = []  # so that the form comes back the way it was sent
-        self._song = self._radio = ""
+        self._radio = ""
         self._leader: dict[str, str] = {}  # a speaker that plays along -> the speaker that leads
         self._offered: dict[str, MusicFile] = {}  # leading speaker -> the file it is playing
         super().__init__(finder, port)
@@ -234,10 +256,11 @@ class SpeakerPage(Page):
 
     # --- buttons ---
 
-    def _play(self, form: dict[str, list[str]]) -> None:
+    def _play(self, form: dict[str, list[str]]) -> str:
+        """Returns the place on the page to go back to."""
         with self._lock:
             self._chosen = form.get("speaker", [])
-            self._song, self._radio = form.get("song", [""])[0], form.get("radio", [""])[0].strip()
+            self._radio = form.get("radio", [""])[0].strip()
             try:
                 speakers = [self.device(address) for address in dict.fromkeys(self._chosen)]
                 if not speakers:
@@ -250,18 +273,21 @@ class SpeakerPage(Page):
                         raise DeviceError("That is not a proper web address. It should start with http://")
                     speaker.play(speakers, self._radio, "Radio")
                     self._withdraw(speakers)
-                    self.message = f"{names}: playing the radio."
+                    self.message, place = f"{names}: playing the radio.", ""
                 else:
-                    self.message = f"{names}: playing {self._play_song(speakers)}."
+                    title = self._play_song(speakers, form.get("song", [""])[0])
+                    self.message, place = f"{names}: playing {title}.", "#now"
                 self._ungroup(speakers)
                 self._leader.update({one.address: speakers[0].address for one in speakers[1:]})
+                return place
             except (DeviceError, OSError) as err:
                 self.message = str(err)
+                return ""
 
-    def _play_song(self, speakers: list[Speaker]) -> str:
-        if not re.fullmatch(r"\d{1,4}", self._song, re.ASCII) or int(self._song) >= len(self.songs):
+    def _play_song(self, speakers: list[Speaker], song: str) -> str:
+        if not re.fullmatch(r"\d{1,4}", song, re.ASCII) or int(song) >= len(self.songs):
             raise DeviceError("Choose a song")
-        path = self.songs[int(self._song)]
+        path = self.songs[int(song)]
         kind = kind_for(path, speakers[0].accepts())
         title = os.path.splitext(os.path.basename(path))[0]
         music = MusicFile(path, kind, [hostname(s.address) for s in speakers])
@@ -336,50 +362,72 @@ class SpeakerPage(Page):
     def content(self) -> str:
         if not self.devices:
             return ""
-        rows = []
+        rows, now = [], {}
         states = [state or "Not answering" for state in together(_speaker_state, self.devices)]
         busy = {one.address: one.name for one, state in zip(self.devices, states, strict=True)
                 if state.startswith(("Playing", "Paused"))}
         for n, (one, state) in enumerate(zip(self.devices, states, strict=True)):
-            if (leader := busy.get(self._leader.get(one.address, ""))) and state.startswith("Stopped"):
-                # We cannot be sure what a real speaker says while it plays along, so say what we asked for.
-                state = f"Together with {leader}: pause and stop it there" + state.removeprefix("Stopped")
-            name = escape(one.name)
-            buttons = "".join(
-                '<div class="buttons">' + "".join(
-                    f'<button name="what" value="{text.lower()}" aria-label="{text} {name}">{text}</button>'
-                    for text in group) + "</div>"
-                for group in (("Pause", "Resume", "Stop"), ("Quieter", "Louder")))
-            rows.append(f'<li><h2 id="s{n}">{name}</h2>{_state_line(state)}'
-                        f'<form method="post" action="/control" aria-labelledby="s{n}">'
-                        f"{self.hidden(one.address)}<div class='buttons'>{buttons}</div></form></li>")
-        return self._play_form() + f"<ul>{''.join(rows)}</ul>"
+            state, _, volume = state.partition(", volume ")
+            text, keys = state, ("Pause", "Stop")
+            if state == "Paused":
+                keys = ("Resume", "Stop")
+            elif state == "Stopped":
+                keys = ()
+                if leader := busy.get(self._leader.get(one.address, "")):
+                    # We cannot be sure what a real speaker says while it plays along: say what we asked for.
+                    state = text = f"Together with {leader}: pause and stop it there"
+            main = keys[0] if state in ("Playing", "Paused") else ""
+            if (music := self._offered.get(one.address)) and state in ("Playing", "Paused"):
+                text = f"{state}: {_title(music.path)}"
+                now[music.path] = state
+            rows.append(_row(state, self._heading(n, one), text, self._keys(n, one, keys, main, volume or "?")))
+        return '<ul class="devices">' + "".join(rows) + "</ul>" + self._play_form(now)
 
-    def _play_form(self) -> str:
+    def _heading(self, n: int, one: Speaker) -> str:
+        """The name. With several speakers it is also where you tick the ones to play on."""
+        name = escape(one.name)
+        if len(self.devices) > 1:
+            ticked = " checked" if one.address in self._chosen else ""
+            name = ('<label><input type="checkbox" form="play" name="speaker" '
+                    f'value="{escape(one.address)}"{ticked}>{name}</label>')
+        return f'<h2 id="s{n}">{name}</h2>'
+
+    def _keys(self, n: int, one: Speaker, keys: tuple[str, ...], main: str, volume: str) -> str:
+        def key(value: str, text: str = "") -> str:
+            return _button("what", value.lower(), f"{value} {one.name}", text or value, value == main)
+        return (f'<form method="post" action="/control" class="keys" aria-labelledby="s{n}">'
+                + self.hidden(one.address) + (f"<div>{''.join(map(key, keys))}</div>" if keys else "")
+                + '<div class="volume">' + key("Quieter", "&minus;")
+                + f'<span class="level">Volume <b>{escape(volume)}'
+                f'</b></span>' + key("Louder", "+") + "</div></form>")
+
+    def _play_form(self, now: dict[str, str]) -> str:
+        where, heading = "", "Play on the ticked speakers"
         if len(self.devices) == 1:
             where = f'<input type="hidden" name="speaker" value="{escape(self.devices[0].address)}">'
-        else:
-            where = "<fieldset><legend>Where to play</legend>" + "".join(
-                f'<label class="pick"><input type="checkbox" name="speaker" value="{escape(one.address)}"'
-                f'{" checked" if one.address in self._chosen else ""}> '
-                f'{escape(one.name)}</label>'
-                for one in self.devices) + "</fieldset>"
+            heading = "Play music"
         songs = ""
         if self.songs:
-            options = "".join(
-                f'<option value="{n}"{" selected" if str(n) == self._song else ""}>{escape(name)}</option>'
-                for n, name in enumerate(self._names))
-            songs = ('<p class="field"><label for="song">Song</label>'
-                     f'<select id="song" name="song">{options}</select>'
-                     '<button name="what" value="song" class="main">Play song</button></p>')
-        return (f'<section><h2 id="play">Play music</h2><form method="post" action="/play" aria-labelledby="play">'
-                f"{self.hidden()}{where}"
-                '<p class="field"><label for="radio">Internet radio address (http://...)</label>'
-                f'<input id="radio" name="radio" inputmode="url" autocapitalize="none" autocorrect="off" '
-                f'spellcheck="false" value="{escape(self._radio)}">'
+            rows, place = [], ' id="now"'
+            for n, (path, name) in enumerate(zip(self.songs, self._names, strict=True)):
+                mark = text = ""
+                if path in now:
+                    mark, text, place = f'{place} aria-current="true"', f"<span>{now[path]}</span>", ""
+                rows.append(f'<li><button name="song" value="{n}"{mark}><span>{escape(name)}</span>{text}'
+                            "</button></li>")
+            songs = '<h3 id="songs">Songs</h3><ul class="songs" aria-labelledby="songs">' + "".join(rows) + "</ul>"
+        return ('<form method="post" action="/play" id="play" class="music" aria-labelledby="music">'
+                f'{self.hidden()}{where}<h2 id="music">{heading}</h2>'
+                '<div class="field"><h3><label for="radio">Internet radio</label></h3>'
+                '<input id="radio" name="radio" inputmode="url" autocapitalize="none" autocorrect="off" '
+                f'spellcheck="false" placeholder="http://" value="{escape(self._radio)}">'
                 # The first button of the form, so that Enter in this box plays the radio.
-                '<button name="what" value="radio" class="main">Play radio</button></p>'
-                f"{songs}</form></section>")
+                '<button name="what" value="radio" class="main" aria-label="Play radio">Play</button></div>'
+                f"{songs}</form>")
+
+
+def _title(path: str) -> str:
+    return one_line(os.path.splitext(os.path.basename(path))[0])
 
 
 def _short_names(songs: list[str]) -> list[str]:
@@ -435,9 +483,9 @@ class _Handler(BaseHTTPRequestHandler):
         action = self.owner.actions.get(self.path)
         if action is None:
             return self._send(404, "Not found")
-        action(form)
+        place = action(form) or ""
         self.send_response(303)
-        self.send_header("Location", "/")
+        self.send_header("Location", "/" + place)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
