@@ -1,3 +1,4 @@
+import random
 import socket
 
 import pytest
@@ -23,12 +24,22 @@ def wemo():
     return {**WEMO, "switch": dict(WEMO["switch"])}
 
 
+def free_port():
+    """From a range that no system hands out by itself, or another program could get it before the test does."""
+    while True:
+        port = random.SystemRandom().randrange(20_000, 32_000)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try:
+                s.bind(("", port))
+                return port
+            except OSError:
+                continue  # in use
+
+
 @pytest.fixture
 def ssdp_port():
     """A free port, so tests never meet other network software on this computer."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    return free_port()
 
 
 @pytest.fixture
