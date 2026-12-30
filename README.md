@@ -31,8 +31,8 @@ Wi-Fi, without a password.
 | Your computer | Download | How to open it |
 |---|---|---|
 | Windows 10 or 11 | **[LastSwitch-Windows.exe](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Windows.exe)** | Double-click it. |
-| Mac | **[LastSwitch-Mac.zip](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Mac.zip)** | Open the zip, then double-click LastSwitch. |
-| Linux (ordinary PCs) | **[LastSwitch-Linux.tar.gz](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Linux.tar.gz)** | Unpack it, then run `./LastSwitch`. |
+| Mac | **[LastSwitch-Mac.zip](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Mac.zip)** | Open the zip and the folder inside, then double-click LastSwitch. |
+| Linux (ordinary PCs) | **[LastSwitch-Linux.tar.gz](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Linux.tar.gz)** | Unpack it, open the LastSwitch folder, then run `./LastSwitch` there. |
 
 There is nothing to install. LastSwitch looks for your speakers and opens this page in your browser, with the songs
 from your Music folder. Only your own computer can reach the page.
