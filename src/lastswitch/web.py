@@ -23,7 +23,7 @@ from .speaker import Speaker
 
 _DONE = {"pause": "paused", "resume": "playing", "stop": "stopped"}
 
-_PAGE = """<!doctype html>
+_HEAD = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -44,6 +44,7 @@ _PAGE = """<!doctype html>
 body {{ max-width: 34rem; margin: 0 auto; padding: 1.25rem 0 3rem; background: var(--page); color: var(--ink); }}
 body:has(.music) {{ max-width: 68rem; }}
 header {{ display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 1.25rem; }}
+header form {{ display: flex; gap: 2px; }}
 h1 {{ margin: 0; font-size: 1rem; }}
 h2, h3 {{ margin: 0; line-height: 1.15; overflow-wrap: anywhere; }}
 h2 {{ font-size: 1.25rem; }}
@@ -112,10 +113,11 @@ footer a {{ color: var(--ink); font-weight: 700; }}
 </style>
 </head>
 <body>
-<header>
+"""
+_PAGE = _HEAD + """<header>
 <h1>{title}</h1>
 <form method="post" action="/search"><input type="hidden" name="token" value="{token}">
-<button>Search again</button></form>
+<button>Search again</button><button formaction="/quit">Quit</button></form>
 </header>
 <p role="status">{message}</p>
 <main>
@@ -125,10 +127,16 @@ footer a {{ color: var(--ink); font-weight: 700; }}
 </body>
 </html>
 """
+_GOODBYE = _HEAD + """<header><h1>{title}</h1></header>
+<p role="status">You can close this tab now.</p>
+</body>
+</html>
+"""
 
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = sys.platform != "win32"  # on Windows it would let two programs share one port
 
     def handle_error(self, request: object, client_address: object) -> None:
         if not isinstance(sys.exception(), OSError):  # a browser that hangs up early is normal
@@ -247,8 +255,10 @@ class SpeakerPage(Page):
     nothing = "No speakers found. Are they switched on and on this Wi-Fi? Searching again often helps."
     STEP = 5  # how much one press of "Louder" changes, out of 100
 
-    def __init__(self, finder: Callable[[], list[Speaker]], port: int = 8771, songs: list[str] | None = None):
+    def __init__(self, finder: Callable[[], list[Speaker]], port: int = 8771, songs: list[str] | None = None,
+                 folder: str = ""):
         self.songs = songs or []
+        self._folder = folder  # where we looked for songs, to say so if there are none
         self._names = _short_names(self.songs)
         self._chosen: list[str] = []  # so that the form comes back the way it was sent
         self._radio = ""
@@ -419,6 +429,8 @@ class SpeakerPage(Page):
                 rows.append(f'<li><button name="song" value="{n}"{mark}><span>{escape(name)}</span>{text}'
                             "</button></li>")
             songs = '<h3 id="songs">Songs</h3><ul class="songs" aria-labelledby="songs">' + "".join(rows) + "</ul>"
+        elif self._folder:
+            songs = f'<h3>Songs</h3><p class="state">There is no music in {escape(self._folder)}.</p>'
         return ('<form method="post" action="/play" id="play" class="music" aria-labelledby="music">'
                 f'{self.hidden()}{where}<h2 id="music">{heading}</h2>'
                 '<div class="field"><h3><label for="radio">Internet radio</label></h3>'
@@ -483,6 +495,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not secrets.compare_digest(
                 form.get("token", [""])[0].encode(), self.owner.token.encode()):
             return self._send(403, "Not allowed. Open the page again.")
+        if self.path == "/quit":
+            self._send(200, _GOODBYE.format(title="LastSwitch is closed"), "text/html")
+            return self.server.shutdown()  # from this thread that is safe: another one runs the server
         action = self.owner.actions.get(self.path)
         if action is None:
             return self._send(404, "Not found")

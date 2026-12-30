@@ -8,6 +8,8 @@ import os
 import re
 import sys
 import time
+import webbrowser
+from urllib.request import urlopen
 
 from . import __version__, control, memory, profile, speaker
 from .appfile import AppFileError
@@ -279,9 +281,12 @@ def _play(args: argparse.Namespace) -> int:
     return 0
 
 
-def _serve(page: Page) -> int:
-    _say(f"Open http://127.0.0.1:{page.port}/ in your browser. Press Ctrl+C to stop.")
+def _serve(page: Page, show: bool = False) -> int:
+    how = "Press Quit on the page" if show else "Press Ctrl+C"
+    _say(f"Open http://127.0.0.1:{page.port}/ in your browser. {how} to stop.")
     try:
+        if show:
+            _show(page.port)
         page.server.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -290,10 +295,72 @@ def _serve(page: Page) -> int:
     return 0
 
 
+def _show(port: int) -> None:
+    """Open the page in the browser. It waits by itself until the page is served."""
+    if getattr(sys, "frozen", False) and sys.platform == "linux":
+        # The browser must not use the libraries packed into our own download.
+        before = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+        os.environ.pop("LD_LIBRARY_PATH", None)
+        if before:
+            os.environ["LD_LIBRARY_PATH"] = before
+    webbrowser.open(f"http://127.0.0.1:{port}/")
+
+
+def _already_open(port: int) -> bool:
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/", timeout=15) as reply:
+            return f"<title>{SpeakerPage.title}</title>".encode() in reply.read(100_000)
+    except (OSError, ValueError):
+        return False
+
+
+def _open(args: argparse.Namespace) -> int:
+    """The speaker page for people who double-click: nothing to choose, and no error without music."""
+    folder = args.folder or os.path.join(os.path.expanduser("~"), "Music")
+    songs = music_in(folder) if args.folder or os.path.isdir(folder) else []
+    finders = [lambda: _find_speakers(args, remembered=True)]  # the first time only: it is quick
+
+    def find() -> list[speaker.Speaker]:
+        if finders and (known := finders.pop()()):
+            return known
+        args.any_maker = False
+        if not (found := _find_speakers(args)):
+            args.any_maker = True
+            found = _find_speakers(args)
+        return found
+
+    def page(port: int) -> SpeakerPage:
+        return SpeakerPage(find, port, songs, folder)
+
+    _say("LastSwitch is looking for speakers on your Wi-Fi. This takes a few seconds...")
+    try:
+        ours = page(args.port)
+    except OSError:  # the port is taken
+        if _already_open(args.port):
+            _say("LastSwitch was already open.")
+            _show(args.port)
+            return 0
+        ours = page(0)
+    _say("Keep this window open while you use LastSwitch.")
+    return _serve(ours, show=True)
+
+
+def double_clicked(arguments: list[str]) -> int:
+    """The start of the ready-made downloads. Without a command, they open the speaker page."""
+    if arguments and not (len(arguments) == 1 and os.path.isdir(arguments[0])):
+        return main(arguments)
+    result = main(["speaker", "web", "--open", *arguments])  # a folder dropped on the program is the music
+    if result and sys.stdin and sys.stdin.isatty():
+        input("Press Enter to close this window.")  # or nobody could read what went wrong
+    return result
+
+
 def _speaker(args: argparse.Namespace) -> int:
     if args.what == "play":
         return _play(args)
     if args.what == "web":
+        if args.open:
+            return _open(args)
         songs = music_in(args.folder) if args.folder else []
         if args.folder and not songs:
             raise control.DeviceError(f"there is no music in {args.folder}")
@@ -386,6 +453,7 @@ def _add_speaker(commands: argparse._SubParsersAction) -> None:
     a = actions.add_parser("web", parents=[options], help="a small page with buttons for your speakers")
     a.add_argument("folder", nargs="?", help="a folder with music to choose from")
     a.add_argument("--port", type=int, default=8771)
+    a.add_argument("--open", action="store_true", help="open it in the browser, with your Music folder")
     a.set_defaults(run=_speaker)
 
 

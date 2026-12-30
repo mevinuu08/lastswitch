@@ -1,0 +1,71 @@
+name: Downloads
+# Builds the ready-made programs and tries each one. It publishes nothing: a person does that.
+on:
+  push:
+    branches: [downloads]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2022]  # older systems, so that it also runs on older computers
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        if: runner.os != 'macOS'
+        with:
+          python-version: "3.14.11"
+      - name: Python for new and old Macs
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSLo python.pkg https://www.python.org/ftp/python/3.14.11/python-3.14.11-macos11.pkg
+          echo "ce89b7aaf6567e80fb08ff2e99626c5779ebf40cba81bcae477060a4b7eefbf9  python.pkg" | shasum -a 256 -c
+          pkgutil --check-signature python.pkg | grep "Python Software Foundation"
+          sudo installer -pkg python.pkg -target /
+          /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 -m venv "$RUNNER_TEMP/python"
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - run: >-
+          python -m pip install --require-hashes --only-binary :all: -r readymade/requirements.txt
+      - run: python readymade/build.py
+      - run: python readymade/try_download.py dist/LastSwitch${{ runner.os == 'Windows' && '-Windows.exe' || '' }} --double-click
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: LastSwitch-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.tar.gz
+            dist/LICENCES.txt
+          if-no-files-found: error
+  other-computers:
+    # The finished files again, on an older kind of Mac and on newer Linux and Windows.
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15-intel, file: LastSwitch-macOS, unpack: unzip LastSwitch-Mac.zip, program: LastSwitch/LastSwitch}
+          - {os: ubuntu-latest, file: LastSwitch-Linux, unpack: tar xzf LastSwitch-Linux.tar.gz, program: LastSwitch/LastSwitch}
+          - {os: windows-latest, file: LastSwitch-Windows, unpack: echo ready, program: LastSwitch-Windows.exe}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ matrix.file }}
+      - run: ${{ matrix.unpack }}
+      - run: python readymade/try_download.py ${{ matrix.program }} --double-click

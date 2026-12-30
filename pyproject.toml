@@ -39,3 +39,4 @@ ignore = ["S314"]  # XML from devices: DOCTYPE/ENTITY is rejected before parsing
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
+"readymade/try_download.py" = ["S"]
