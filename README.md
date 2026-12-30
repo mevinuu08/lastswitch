@@ -197,3 +197,5 @@ comes from ouimeaux, BSD) and Dibby Wemo Manager (MIT). The speaker part owes it
 (LGPL), FHEM's DLNARenderer module (GPL) and the King Don Jon blog. No code was copied from any of them.
 
 Not connected with Belkin, Pure or any other maker. Product names belong to their owners. [MIT licence](LICENSE).
+
+Built with **[Webbinger Team](https://github.com/webbingerteam-design)**

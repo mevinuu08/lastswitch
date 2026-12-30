@@ -102,6 +102,8 @@ button.main {{ color: var(--page); background: var(--ink); }}
 .songs button:hover {{ background: var(--key); }}
 .songs button:focus-visible {{ outline-offset: -3px; }}
 .songs [aria-current] {{ font-weight: 700; scroll-margin: 40vh; }}
+footer {{ padding: 2rem 1.25rem 0; color: var(--quiet); }}
+footer a {{ color: var(--ink); font-weight: 700; }}
 @media (min-width: 52rem) {{
   main:has(.music) {{ display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: start; }}
   .music {{ padding-top: 1.25rem; }}
@@ -119,6 +121,7 @@ button.main {{ color: var(--page); background: var(--ink); }}
 <main>
 {content}
 </main>
+<footer>Built with <a href="https://github.com/webbingerteam-design" rel="noreferrer">Webbinger Team</a></footer>
 </body>
 </html>
 """
