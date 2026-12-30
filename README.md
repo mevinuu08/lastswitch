@@ -58,7 +58,10 @@ python3 lastswitch.py speaker web my-music-folder
 ```
 
 <p align="center">
-  <img src="docs/images/speakers.png" alt="The speaker page: choose speakers, a song or a radio address, and press Play, Pause, Stop, Quieter or Louder" width="440">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/speakers-dark.png">
+    <img src="docs/images/speakers.png" alt="The speaker page: choose speakers, a song or a radio address, and press Play, Pause, Stop, Quieter or Louder" width="520">
+  </picture>
   <br>
   <sub>The speaker page, here with pretend speakers.</sub>
 </p>
