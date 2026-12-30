@@ -29,13 +29,15 @@ One owner reports that Jongo speakers only work with 2.4 GHz Wi-Fi.
 | `speaker volume 30` | 0 to 100. |
 | `speaker web my-music-folder` | Opens a page with buttons. The folder is optional; without it you get radio only. |
 
+If you have the [ready-made download](../README.md#speakers), a double-click opens the page and you need none of these.
+
 Put `python3 lastswitch.py` before each (`py lastswitch.py` on Windows).
 
 - `--device "Kitchen"` picks a speaker by name. Repeat it to play on several together; the first one leads.
 - `--everywhere` means all speakers that are found.
 - After the first search, commands no longer search for a day. `speaker find` and `--everywhere` always do. If you
   add a speaker, run `speaker find` once.
-- On the page, songs from this computer play as long as LastSwitch keeps running. Closing it with Ctrl+C stops them.
+- On the page, songs from this computer play as long as LastSwitch keeps running. Closing it (Quit, or Ctrl+C) stops them.
 - For radio, use the address of the *stream*, not of the station's web page. Old speakers often cannot open
   `https://` addresses.
 
@@ -44,7 +46,7 @@ Put `python3 lastswitch.py` before each (`py lastswitch.py` on Windows).
 - **Nothing found:** the speaker and the computer must be on the same Wi-Fi, not a guest network. Try again with
   `--seconds 30`; some speakers answer slowly.
 - **"It could not reach the music":** your computer's firewall may be blocking the speaker. If it asks whether
-  Python may use the *private* network, allow it.
+  LastSwitch or Python may use the *private* network, allow it.
 
 ## What happens to your file
 

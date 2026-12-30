@@ -2,7 +2,7 @@
   <img src="docs/images/banner.svg" alt="LastSwitch: keep using your smart devices after their maker switches off the servers" width="100%">
 </p>
 
-Windows, Mac and Linux · Python 3.11 or newer · no account needed · [MIT licence](LICENSE)
+Windows, Mac and Linux · free · no account needed · [MIT licence](LICENSE)
 
 **Did the company behind your smart plug, light or speaker switch off its servers?** This tool helps you find out
 whether the device can still be used at home, and lets you control it yourself.
@@ -11,7 +11,7 @@ whether the device can still be used at home, and lets you control it yourself.
 |---|---|
 | Play songs and internet radio on a Pure Jongo or another network speaker. | Check whether it can still be used, then switch it on and off. |
 | You don't need the old app. | You need the maker's old Android app. |
-| **[Start with speakers](#speakers)** | **[Check my device](#1-can-my-device-be-saved)** |
+| **[Download for speakers](#speakers)** | **[Check my device](#1-can-my-device-be-saved)** |
 
 Many smart devices listen on your home Wi-Fi. They only *seem* dead because the maker's app insists on the
 maker's servers. LastSwitch talks to the device directly instead. It already knows the words speakers understand. For
@@ -23,34 +23,19 @@ It is free, collects nothing, needs no account, and never sends anything to the 
 > **Early version.** It has been tested with real apps, and with a *simulated* plug and speaker, but **not yet with
 > any real device**. See [What doesn't work yet](#what-doesnt-work-yet).
 
-## What you need
-
-- A computer (Linux, Mac or Windows) with [Python](https://www.python.org/downloads/) 3.11 or newer.
-- For plugs, lights and other devices, but **not for speakers**: the old Android app, as an `.apk` or `.xapk` file.
-  If the app is still on your phone, a "backup APK" app can save it; if it offers to save *all parts* (`.xapk`,
-  `.apks`), choose that. This project does not provide or link to company apps.
-
-There is nothing to install. [Download the ZIP](https://github.com/mevinuu08/lastswitch/archive/refs/heads/main.zip),
-unpack it, open a terminal in that folder, and use the commands below. (On Windows, type `py` instead of
-`python3`.)
-
 ## Speakers
 
 Pure closed the service behind the Pure Connect app in May 2023. Jongo speakers still take commands on your home
-Wi-Fi, without a password. No app file or profile is needed:
+Wi-Fi, without a password.
 
-```
-python3 lastswitch.py speaker find
-```
-```
-python3 lastswitch.py speaker play my-song.mp3
-```
+| Your computer | Download | How to open it |
+|---|---|---|
+| Windows 10 or 11 | **[LastSwitch-Windows.exe](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Windows.exe)** | Double-click it. |
+| Mac | **[LastSwitch-Mac.zip](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Mac.zip)** | Open the zip, then double-click LastSwitch. |
+| Linux (ordinary PCs) | **[LastSwitch-Linux.tar.gz](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Linux.tar.gz)** | Unpack it, then run `./LastSwitch`. |
 
-**Prefer buttons?** This opens a small page that only your computer can reach:
-
-```
-python3 lastswitch.py speaker web my-music-folder
-```
+There is nothing to install. LastSwitch looks for your speakers and opens this page in your browser, with the songs
+from your Music folder. Only your own computer can reach the page.
 
 <p align="center">
   <picture>
@@ -61,8 +46,30 @@ python3 lastswitch.py speaker web my-music-folder
   <sub>The speaker page, here with pretend speakers.</sub>
 </p>
 
+**Your computer will warn you the first time**, because we have not paid Microsoft or Apple to vouch for this program.
+
+- **Windows:** choose *More info*, then *Run anyway*.
+- **Mac:** close the warning, open *System Settings > Privacy & Security*, scroll down and choose *Open Anyway*.
+- If it asks whether LastSwitch may use your home network, allow it. The speaker fetches its music from your computer.
+
+You would rather not? Use [Python](#with-python) instead: then you can read everything you run.
+
+## With Python
+
+You need this for plugs, lights and other devices. It also gives you commands for speakers.
+
+- A computer (Linux, Mac or Windows) with [Python](https://www.python.org/downloads/) 3.11 or newer.
+- For plugs, lights and other devices, but **not for speakers**: the old Android app, as an `.apk` or `.xapk` file.
+  If the app is still on your phone, a "backup APK" app can save it; if it offers to save *all parts* (`.xapk`,
+  `.apks`), choose that. This project does not provide or link to company apps.
+
+There is nothing to install. [Download the ZIP](https://github.com/mevinuu08/lastswitch/archive/refs/heads/main.zip),
+unpack it, open a terminal in that folder, and type `python3 lastswitch.py` before each command. (On Windows, type
+`py` instead of `python3`.) For speakers:
+
 | Command | What it does |
 |---|---|
+| `speaker web my-music-folder` | Opens the page with buttons. |
 | `speaker play my-song.mp3` | Plays a song. It also takes the web address of an internet radio stream. |
 | `speaker pause`, `resume`, `stop` | Pauses, carries on or stops the music. |
 | `speaker volume 30` | Sets the volume, from 0 to 100. |
