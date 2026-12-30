@@ -1,27 +1,57 @@
 # LastSwitch
 
 **Did the company behind your smart plug, light or speaker switch off its servers? This tool helps you find
-out whether the device can still be used at home, and lets you switch it on and off yourself.**
+out whether the device can still be used at home, and lets you control it yourself: switch a plug on and off, or
+play music on a speaker.**
+
+- **Pure Jongo or another network speaker?** Start at [Speakers](#speakers). You don't need the old app.
+- **A plug, a light or something else?** Start at [Can my device be saved?](#1-can-my-device-be-saved)
 
 Many smart devices listen on your home Wi-Fi. They only *seem* dead because the maker's app insists on the
-maker's servers. The old app usually still contains the words the device understands. LastSwitch reads
-the app, finds those words, and uses them.
+maker's servers. LastSwitch talks to the device directly instead. It already knows the words speakers understand. For
+other devices, it finds them by reading the maker's old app.
 
 It is free, collects nothing, needs no account, and never sends anything to the internet.
 
-> **Early version.** It has been tested with real apps and a *simulated* plug, but **not yet with any real
-> device**. See [What doesn't work yet](#what-doesnt-work-yet).
+> **Early version.** It has been tested with real apps, and with a *simulated* plug and speaker, but **not yet with
+> any real device**. See [What doesn't work yet](#what-doesnt-work-yet).
 
 ## What you need
 
 - A computer (Linux, Mac or Windows) with [Python](https://www.python.org/downloads/) 3.11 or newer.
-- The device's old Android app, as an `.apk` or `.xapk` file. If the app is still on your phone, a "backup APK"
-  app can save it; if it offers to save *all parts* (`.xapk`, `.apks`), choose that. This project does not provide
-  or link to company apps.
+- For plugs, lights and other devices, but **not for speakers**: the old Android app, as an `.apk` or `.xapk` file.
+  If the app is still on your phone, a "backup APK" app can save it; if it offers to save *all parts* (`.xapk`,
+  `.apks`), choose that. This project does not provide or link to company apps.
 
 There is nothing to install. [Download the ZIP](https://github.com/mevinuu08/lastswitch/archive/refs/heads/main.zip),
 unpack it, open a terminal in that folder, and use the commands below. (On Windows, type `py` instead of
 `python3`.)
+
+## Speakers
+
+Pure closed the service behind the Pure Connect app in May 2023. Jongo speakers still take commands on your home
+Wi-Fi, without a password. No app file or profile is needed:
+
+```
+python3 lastswitch.py speaker find
+```
+```
+python3 lastswitch.py speaker play my-song.mp3
+```
+```
+python3 lastswitch.py speaker volume 30
+```
+
+There is also `pause`, `resume`, `stop` and `status`. `play` also takes the web address of an internet radio
+stream. With several speakers, add `--device "Kitchen"`; repeat it to let several play together (experimental).
+[More about speakers](docs/speakers.md), including how to get a Jongo onto your Wi-Fi without the app.
+
+Not a Jongo? Add `--any-maker` to each command. It then also finds other makers' network speakers and TVs.
+
+Prefer buttons? `python3 lastswitch.py speaker web my-music-folder` opens a small page that only this computer can
+reach, with your songs, a box for radio addresses, and buttons for each speaker.
+
+No speaker at hand? Run `python3 lastswitch.py simulate --speaker`, and add `--this-computer` to the commands above.
 
 ## 1. Can my device be saved?
 
@@ -83,30 +113,6 @@ Your computer and the device must be on the same Wi-Fi. If the search finds noth
 address, add for example `--address http://192.168.1.50:49153/setup.xml`.
 
 Do not factory-reset a device whose servers are gone. You may not be able to connect it to Wi-Fi again.
-
-## Pure Jongo speakers
-
-Pure closed the service behind the Pure Connect app in May 2023. The speakers still take commands on your home
-Wi-Fi, without a password. No app file or profile is needed:
-
-```
-python3 lastswitch.py speaker find
-```
-```
-python3 lastswitch.py speaker play my-song.mp3
-```
-```
-python3 lastswitch.py speaker volume 30
-```
-
-There is also `pause`, `resume`, `stop` and `status`. `play` also takes the web address of an internet radio
-stream. With several speakers, add `--device "Kitchen"`; repeat it to let several play together (experimental).
-[More about speakers](docs/speakers.md), including how to get a Jongo onto your Wi-Fi without the app.
-
-Prefer buttons? `python3 lastswitch.py speaker web my-music-folder` opens a small page that only this computer can
-reach, with your songs, a box for radio addresses, and buttons for each speaker.
-
-No speaker at hand? Run `python3 lastswitch.py simulate --speaker`, and add `--this-computer` to the commands above.
 
 ## What it will not do
 
