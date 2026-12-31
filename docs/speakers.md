@@ -24,6 +24,7 @@ One owner reports that Jongo speakers only work with 2.4 GHz Wi-Fi.
 | `speaker find` | Lists the speakers. Changes nothing. |
 | `speaker status` | Playing, paused or stopped, and how loud. |
 | `speaker play song.mp3` | Plays a file from this computer. Keep the window open; Ctrl+C stops the music. |
+| `speaker play my-folder` | Plays all the music in a folder, one song after another. |
 | `speaker play http://...` | Plays an internet radio stream. The speaker goes on by itself. |
 | `speaker pause`, `resume`, `stop` | As they say. |
 | `speaker volume 30` | 0 to 100. |
@@ -38,6 +39,11 @@ Put `python3 lastswitch.py` before each (`py lastswitch.py` on Windows).
 - After the first search, commands no longer search for a day. `speaker find` and `--everywhere` always do. If you
   add a speaker, run `speaker find` once.
 - On the page, songs from this computer play as long as LastSwitch keeps running. Closing it (Quit, or Ctrl+C) stops them.
+- On the page, the song you choose is followed by the rest of the list. If somebody stops the speaker, with its own
+  buttons or another app, nothing follows. LastSwitch cannot always tell: a stop in the last ten seconds of a song looks
+  like its end, and so may any stop on a speaker that does not say how long its songs are.
+- When a song should be over, the page loads itself again to show the next one. What you were typing or ticking at that
+  moment is lost.
 - For radio, use the address of the *stream*, not of the station's web page. Old speakers often cannot open
   `https://` addresses.
 

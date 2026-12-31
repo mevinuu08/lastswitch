@@ -240,6 +240,9 @@ _JONGO = {  # service: (its page, its control address, its commands)
         "SetAVTransportURI": [_ID, ("CurrentURI", "in"), ("CurrentURIMetaData", "in")],
         "GetTransportInfo": [_ID, ("CurrentTransportState", "out"), ("CurrentTransportStatus", "out"),
                              ("CurrentSpeed", "out")],
+        "GetPositionInfo": [_ID, ("Track", "out"), ("TrackDuration", "out"), ("TrackMetaData", "out"),
+                            ("TrackURI", "out"), ("RelTime", "out"), ("AbsTime", "out"), ("RelCount", "out"),
+                            ("AbsCount", "out")],  # not recorded; as in Rygel
         "Stop": [_ID], "Pause": [_ID], "Play": [_ID, ("Speed", "in")],
         "SyncPlay": [_ID, ("Speed", "in"), ("ReferencePositionUnits", "in"), ("ReferencePosition", "in"),
                      ("ReferencePresentationTime", "in"), ("ReferenceClockId", "in")]}),
@@ -277,6 +280,7 @@ class SimulatedSpeaker(_Simulated):
         self.units: list[str] = []   # the other speakers in the group
         self.commands = {service: dict(parts[2]) for service, parts in _JONGO.items()}
         self._song = 0
+        self._played = 0.0           # seconds of this song
 
     @property
     def location(self) -> str:
@@ -334,6 +338,12 @@ class SimulatedSpeaker(_Simulated):
 
     def _GetTransportInfo(self, _id: str) -> tuple:
         return self.state, self.trouble, "1"
+
+    def _GetPositionInfo(self, _id: str) -> tuple:
+        def clock(seconds: float) -> str:
+            return f"{int(seconds) // 3600}:{int(seconds) // 60 % 60:02d}:{int(seconds) % 60:02d}"
+        at = clock(self._played)
+        return "1", clock(self.seconds), self.about, self.uri, at, at, "0", "0"
 
     def _GetVolume(self, _id: str, _channel: str) -> tuple:
         return (str(self.volume),)
@@ -407,10 +417,10 @@ class SimulatedSpeaker(_Simulated):
 
     def _listen(self, song: int) -> None:
         self._fetch(self.uri, "GET")
-        left = self.seconds
-        while left > 0 and song == self._song:
+        self._played = 0.0
+        while self._played < self.seconds and song == self._song:
             time.sleep(0.05)
-            left -= 0.05 if self.state == "PLAYING" else 0
+            self._played += 0.05 if self.state == "PLAYING" else 0
         if song == self._song:
             self.state = "STOPPED"
 

@@ -49,9 +49,10 @@ def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         music = Path(home, "Music")
         music.mkdir()
-        with wave.open(str(music / "Rain.wav"), "wb") as song:
-            song.setparams((1, 2, 8000, 0, "NONE", ""))
-            song.writeframes(bytes(16000 * 5))
+        for name in ("Rain.wav", "Sun.wav"):
+            with wave.open(str(music / name), "wb") as song:
+                song.setparams((1, 2, 8000, 0, "NONE", ""))
+                song.writeframes(bytes(16000 * 5))
         said = Path(home, "speaker.txt")
         with open(said, "w", encoding="utf-8") as out:
             speaker = subprocess.Popen([program, "simulate", "--speaker", "--name", "Kitchen"], stdout=out)
@@ -64,8 +65,10 @@ def main() -> None:
             html = page("play", token=value(html, "token"), speaker=value(html, "speaker"), song="0")
             assert "Playing: Rain" in html, html
             wait_for("the speaker plays", lambda: "playing" in said.read_text("utf-8"))
+            html = page("control", token=value(html, "token"), address=value(html, "address"), what="next")
+            assert "Playing: Sun" in html, html
             quit_page(ours, html)
-            print("page, song and Quit: fine")
+            print("page, songs and Quit: fine")
             if "--double-click" in sys.argv:  # searches the real network, so only where there are no devices
                 ours = subprocess.Popen([program], env={**os.environ, "HOME": home, "USERPROFILE": home})
                 html = wait_for("a double-click opens the page", page)

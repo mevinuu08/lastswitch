@@ -18,6 +18,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
@@ -39,13 +40,18 @@ from .control import (
     together,
 )
 
+if TYPE_CHECKING:
+    from .music import MusicFile
+
 RENDERER = "urn:schemas-upnp-org:device:MediaRenderer:1"
 PURE = "urn:schemas-pure-com:service:"
 _WANTED = re.compile(r"urn:(?:schemas-upnp-org:service:(AVTransport|RenderingControl|ConnectionManager)"
                      r"|schemas-pure-com:service:(SessionManagement)):\d+")
 START = 15.0  # longest wait for the music to begin
 LOOK_AGAIN = 2.0  # seconds between looks while a song plays
-_IDLE = ("STOPPED", "NO_MEDIA_PRESENT")
+NEAR_THE_END = 10.0  # a song that stops this close to its end has simply ended
+ENOUGH = 3  # songs in a row that fail before we give up on a folder
+SILENT = ("STOPPED", "NO_MEDIA_PRESENT")
 _WORDS = {"PLAYING": "playing", "PAUSED_PLAYBACK": "paused", "STOPPED": "stopped",
           "NO_MEDIA_PRESENT": "stopped", "TRANSITIONING": "getting ready"}
 _WHY = {701: "it cannot do that right now", 714: "it cannot play this kind of music",
@@ -101,6 +107,15 @@ class Speaker:
     def state(self) -> tuple[str, str]:
         answer = self._call("AVTransport", "GetTransportInfo")
         return answer.get("CurrentTransportState", ""), answer.get("CurrentTransportStatus", "")
+
+    def position(self) -> tuple[float | None, float | None, str]:
+        """How far it is, how long the song is (both in seconds), and the address it plays, as far as it says."""
+        try:
+            answer = self._call("AVTransport", "GetPositionInfo")
+        except DeviceError:
+            return None, None, ""
+        return (_seconds(answer.get("RelTime", "")), _seconds(answer.get("TrackDuration", "")) or None,
+                answer.get("TrackURI", ""))
 
     def status(self) -> str:
         word = self.state()[0]
@@ -166,6 +181,12 @@ class Speaker:
         if "SessionManagement" in self.services and (session := self.group()):
             self._pure("DestroySession", session)
 
+    def after_the_music(self) -> None:
+        """Our music has stopped: leave the group, unless somebody already plays something else."""
+        self.check_same()  # a long time may have passed
+        if self.state()[0] in SILENT:
+            self.leave_group()
+
     def _lead(self, others: list[Speaker]) -> None:
         session = self._pure("CreateSession", "LastSwitch").get("SessionID", "")
         if not session:
@@ -196,7 +217,7 @@ def play(speakers: list[Speaker], url: str, title: str, kind: str = "*") -> None
         for service, action in (("SessionManagement", "CreateSession"), ("AVTransport", "SyncPlay")):
             speaker._inputs(service, action)
     for speaker in speakers:
-        if speaker.state()[0] not in _IDLE:
+        if speaker.state()[0] not in SILENT:
             speaker.stop()
         else:
             speaker.leave_group()
@@ -209,7 +230,7 @@ def play(speakers: list[Speaker], url: str, title: str, kind: str = "*") -> None
     try:
         if others:
             leader._lead(others)
-        if leader.state()[0] in ("PAUSED_PLAYBACK", *_IDLE):
+        if leader.state()[0] in ("PAUSED_PLAYBACK", *SILENT):
             leader._start_group() if others else leader._start()
         _wait_for_music(leader)
     except DeviceError:
@@ -234,21 +255,40 @@ def _wait_for_music(speaker: Speaker) -> None:
     raise DeviceError(f"{speaker.name} accepted the music but did not start playing")
 
 
-def wait_for_the_end(speaker: Speaker, wanted: Callable[[], bool] = lambda: True) -> None:
-    """Return when the music has stopped, whoever stopped it, or when nobody wants to know any more."""
-    silent = 0
-    while True:
-        time.sleep(LOOK_AGAIN)
-        if not wanted():
-            return
+def _seconds(text: str) -> float | None:
+    """0:03:25 or 00:03:25.000 in seconds. Speakers that do not know say something else."""
+    match = re.match(r"(\d{1,4}):(\d\d):(\d\d)(?!\d)", text.strip(), re.ASCII)
+    return int(match[1]) * 3600 + int(match[2]) * 60 + int(match[3]) if match else None
+
+
+def wait_for_the_end(speaker: Speaker, music: MusicFile, wanted: Callable[[], bool] = lambda: True) -> bool:
+    """Wait until the music has stopped, or until nobody wants to know any more.
+
+    True if the song simply ended. False if there is a sign that somebody stopped it or chose other
+    music, with the speaker's own buttons or another app: then the next song must not start by itself.
+    """
+    silent, paused, left = 0, False, None
+    played, before = 0.0, time.monotonic()  # our own count, for speakers that always say 0:00:00
+    while wanted():
         try:
-            if speaker.state()[0] in _IDLE:
-                return
+            state = speaker.state()[0]
+            if state in SILENT:
+                early = left is not None and left > time.monotonic() + NEAR_THE_END
+                return not (paused or early or music.reached < 0.9)
+            at, length, address = speaker.position()
+            if address and music.page not in address:
+                return False
+            now = time.monotonic()
+            played, before = played + (0 if paused else now - before), now
+            paused = state == "PAUSED_PLAYBACK"
+            left = None if at is None or length is None else now + length - max(at, played)
             silent = 0
         except DeviceError:
             silent += 1  # Wi-Fi hiccups are normal
             if silent == 5:
                 raise
+        time.sleep(LOOK_AGAIN)
+    return False
 
 
 def open_speaker(address: str) -> Speaker:

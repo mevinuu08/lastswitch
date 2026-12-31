@@ -14,7 +14,7 @@ from urllib.request import urlopen
 from . import __version__, control, memory, profile, speaker
 from .appfile import AppFileError
 from .control import one_line
-from .music import MusicFile, kind_for, music_in
+from .music import MusicFile, can_play, kind_for, music_in
 from .scan import Report, scan
 from .web import LocalPage, Page, SpeakerPage
 
@@ -250,8 +250,13 @@ def _play(args: argparse.Namespace) -> int:
     if re.match(r"(?i)https?://", args.music):
         if not control.is_web_address(args.music):
             raise control.DeviceError("that is not a proper web address")
-    elif not os.path.isfile(args.music):
-        raise control.DeviceError(f"there is no file called {args.music}")
+    elif os.path.isdir(args.music):
+        if not (songs := music_in(args.music)):
+            raise control.DeviceError(f"there is no music in {args.music}")
+    elif os.path.isfile(args.music):
+        songs = [args.music]
+    else:
+        raise control.DeviceError(f"there is no file or folder called {args.music}")
     speakers = _speakers(args)
     names = " and ".join(s.name for s in speakers)
     if re.match(r"(?i)https?://", args.music):
@@ -264,20 +269,41 @@ def _play(args: argparse.Namespace) -> int:
             raise control.DeviceError(f"{err}{hint}") from err
         _say(f"{names}: playing. The speaker goes on by itself; stop it with the stop command.")
         return 0
-    kind = kind_for(args.music, speakers[0].accepts())
-    listeners = [control.hostname(s.address) for s in speakers]
-    with MusicFile(args.music, kind, listeners) as music:
-        title = os.path.splitext(os.path.basename(args.music))[0]
+    accepted = speakers[0].accepts()
+    if folder := os.path.isdir(args.music):
+        every, songs = len(songs), [path for path in songs if can_play(path, accepted)]
+        if not songs:
+            raise control.DeviceError(f"{names} cannot play the music in {args.music}")
+        _say(f"Songs to play: {len(songs)}. Keep this window open. Press Ctrl+C to stop.")
+        if every > len(songs):
+            _say(f"{speakers[0].name} cannot play the other {every - len(songs)}.")
+    troubles, ended = 0, True  # troubles in a row
+    for n, path in enumerate(songs):
+        title = os.path.splitext(os.path.basename(path))[0]
         try:
-            speaker.play(speakers, music.url, title, kind)
-            _say(f"{names}: playing {title}. Keep this window open. Press Ctrl+C to stop.")
-            speaker.wait_for_the_end(speakers[0])
+            for one in speakers if n else ():
+                one.check_same()  # a long time may have passed
+            kind = kind_for(path, accepted)
+            with MusicFile(path, kind, [control.hostname(s.address) for s in speakers]) as music:
+                speaker.play(speakers, music.url, title, kind)
+                _say(f"{names}: playing {title}" + (
+                    f" ({n + 1} of {len(songs)})." if folder else
+                    ". Keep this window open. Press Ctrl+C to stop."))
+                ended = speaker.wait_for_the_end(speakers[0], music)
+            troubles = 0
         except KeyboardInterrupt:
             speakers[0].stop()
             _say("Stopped.")
             return 0
-    speakers[0].leave_group()
-    _say("The music has ended.")
+        except (control.DeviceError, OSError) as err:
+            troubles += 1
+            if troubles in (speaker.ENOUGH, len(songs)):
+                raise
+            _say(f"Skipped {title}: {err}.")
+        if folder and not ended:
+            break
+    speakers[0].after_the_music()
+    _say("The music has ended." if ended or not folder else "Somebody stopped the music.")
     return 0
 
 
@@ -442,11 +468,12 @@ def _add_speaker(commands: argparse._SubParsersAction) -> None:
                          help="only look on this computer (for the pretend speaker)")
     options.add_argument("--seconds", type=float, default=5.0, help="how long to search (default 5)")
     for name, text in (("find", "find speakers on your Wi-Fi"), ("status", "what is it doing?"),
-                       ("play", "play a music file, or an internet radio address"), ("pause", "pause"),
+                       ("play", "play a music file, a folder of music, or an internet radio address"),
+                       ("pause", "pause"),
                        ("resume", "go on after a pause"), ("stop", "stop"), ("volume", "set how loud, 0 to 100")):
         a = actions.add_parser(name, parents=[options], help=text)
         if name == "play":
-            a.add_argument("music", help="a music file on this computer, or a radio address (http://...)")
+            a.add_argument("music", help="a music file or folder on this computer, or a radio address (http://...)")
         if name == "volume":
             a.add_argument("level", type=int, help="0 to 100")
         a.set_defaults(run=_speaker)

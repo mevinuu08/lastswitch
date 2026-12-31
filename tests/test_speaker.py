@@ -12,7 +12,7 @@ import pytest
 
 from lastswitch import cli, control, speaker
 from lastswitch.control import DeviceError
-from lastswitch.music import MusicFile, kind_for
+from lastswitch.music import MusicFile, kind_for, music_in
 from lastswitch.simulator import AV, RENDERING, SESSION, SimulatedSpeaker
 
 HERE = "127.0.0.1"
@@ -277,8 +277,88 @@ def test_a_whole_song_from_the_command_line(jongo, song, capsys, monkeypatch):
     assert code == 0 and "playing Tom & Jerry" in said and "has ended" in said
 
 
+@pytest.fixture
+def album(tmp_path):
+    folder = tmp_path / "Album"
+    folder.mkdir()
+    for name in ("10 Last.mp3", "2 Second.mp3", "1 First.mp3", "3 Third.aac", "cover.jpg"):
+        (folder / name).write_bytes(b"x" * 1000)
+    return str(folder)
+
+
+def test_a_folder_from_the_command_line(jongo, album, capsys, monkeypatch):
+    monkeypatch.setattr(speaker, "LOOK_AGAIN", 0.05)
+    jongo.seconds = 0.3
+    assert run(capsys, "play", album, "--address", jongo.location) == (0, "\n".join((
+        "Songs to play: 3. Keep this window open. Press Ctrl+C to stop.",
+        "Simulated Jongo cannot play the other 1.",
+        "Simulated Jongo: playing 1 First (1 of 3).", "Simulated Jongo: playing 2 Second (2 of 3).",
+        "Simulated Jongo: playing 10 Last (3 of 3).", "The music has ended.", "")))
+
+
+def test_a_folder_ends_when_somebody_stops_the_speaker(jongo, album, capsys, monkeypatch):
+    monkeypatch.setattr(speaker, "LOOK_AGAIN", 0.05)
+    threading.Timer(0.8, jongo._Stop, ["0"]).start()
+    code, said = run(capsys, "play", album, "--address", jongo.location)
+    assert code == 0 and said.count(": playing") == 1 and said.endswith("Somebody stopped the music.\n")
+
+
+def test_a_folder_where_nothing_works(jongo, album, tmp_path, capsys, monkeypatch):
+    where = ("--address", jongo.location)
+    (tmp_path / "empty").mkdir()
+    assert "no music in" in run(capsys, "play", str(tmp_path / "empty"), *where)[1]
+    monkeypatch.setattr(jongo, "_Play", lambda *_: 501)
+    code, said = run(capsys, "play", album, *where)
+    assert code == 2 and said.count("Skipped") == 2 and "did not accept Play" in said
+    monkeypatch.setattr(jongo, "_GetProtocolInfo", lambda: ("", "http-get:*:audio/ogg:*"))
+    assert "cannot play the music in" in run(capsys, "play", album, *where)[1]
+
+
+@pytest.mark.parametrize(("said", "seconds"), [
+    ("0:03:25", 205), ("00:03:25.000", 205), ("1:00:00", 3600), ("NOT_IMPLEMENTED", None), ("", None),
+    ("0:3:5", None), ("99999999:00:00", None), ("0:00:001", None), ("٠:٠٣:٢٥", None)])
+def test_reading_the_clock_of_a_speaker(said, seconds):
+    assert speaker._seconds(said) == seconds
+
+
+def test_a_speaker_without_a_clock_still_goes_on(jongo, song, monkeypatch):
+    """Then only a file that was not fetched to its end tells that somebody stopped it."""
+    monkeypatch.setattr(speaker, "LOOK_AGAIN", 0.05)
+    del jongo.commands[AV]["GetPositionInfo"]
+    one, = opened(jongo)
+    for reached, ended in ((1.0, True), (0.4, False)):
+        with MusicFile(song, "audio/mpeg", [HERE]) as music:
+            speaker.play([one], music.url, "x")
+            time.sleep(0.2)
+            assert music.reached == 1.0
+            music.reached = reached
+            jongo._Stop("0")
+            assert speaker.wait_for_the_end(one, music) is ended
+
+
+def test_a_speaker_whose_clock_stands_still_goes_on(jongo, song, monkeypatch):
+    monkeypatch.setattr(speaker, "LOOK_AGAIN", 0.05)
+    monkeypatch.setattr(speaker, "NEAR_THE_END", 0.5)
+    monkeypatch.setattr(jongo, "_GetPositionInfo", lambda _: (
+        "1", "0:00:02", "", jongo.uri, "0:00:00", "", "", ""))
+    one, = opened(jongo)
+    for seconds, ended in ((2, True), (0.6, False)):
+        jongo.seconds = seconds
+        with MusicFile(song, "audio/mpeg", [HERE]) as music:
+            speaker.play([one], music.url, "x")
+            assert speaker.wait_for_the_end(one, music) is ended
+
+
+def test_songs_are_in_the_order_people_count(tmp_path):
+    for name in ("b/1.mp3", "10.mp3", "9.mp3", "Track 2.mp3", "track 10.mp3", "B 1.mp3", "a.mp3", "²x.mp3"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(b"x")
+    names = [str(Path(p).relative_to(tmp_path).as_posix()) for p in music_in(str(tmp_path))]
+    assert names == ["9.mp3", "10.mp3", "a.mp3", "B 1.mp3", "Track 2.mp3", "track 10.mp3", "²x.mp3", "b/1.mp3"]
+
+
 def test_ctrl_c_stops_the_music(jongo, song, capsys, monkeypatch):
-    def pressed(_):
+    def pressed(*_):
         assert jongo.state == "PLAYING"
         raise KeyboardInterrupt
     monkeypatch.setattr(speaker, "wait_for_the_end", pressed)

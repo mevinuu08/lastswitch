@@ -48,14 +48,27 @@ def kind_for(path: str, accepted: set[str]) -> str:
                       + (f" (it plays {', '.join(can)})" if can else ""))
 
 
+def can_play(path: str, accepted: set[str]) -> bool:
+    try:
+        return bool(kind_for(path, accepted)) and os.path.isfile(path)
+    except DeviceError:
+        return False
+
+
+def _in_order(name: str) -> tuple:
+    """Sorts names the way people count: song 2 comes before song 10."""
+    parts = re.split(r"([0-9]+)", name.casefold())
+    return [int(part) if n % 2 else part for n, part in enumerate(parts)], name
+
+
 def music_in(folder: str) -> list[str]:
-    """The music files in a folder and the folders inside it."""
+    """The music files in a folder and the folders inside it, in the order to play them."""
     if not os.path.isdir(folder):
         raise DeviceError(f"there is no folder called {folder}")
     found: list[str] = []
     for place, folders, files in os.walk(folder):
-        folders.sort()
-        found += [os.path.join(place, name) for name in sorted(files)
+        folders.sort(key=_in_order)
+        found += [os.path.join(place, name) for name in sorted(files, key=_in_order)
                   if os.path.splitext(name)[1].lower() in KINDS and not name.startswith(".")]
         if len(found) >= MAX_SONGS:
             break
@@ -83,6 +96,7 @@ class MusicFile:
         with open(path, "rb"):
             pass  # complain now, not when the speaker asks
         self.path, self.kind = path, kind
+        self.reached = 0.0  # how much of the file a speaker has fetched so far, 0 to 1
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.connect((listeners[0], 9))  # sends nothing; tells which of our addresses the speaker sees
             here = probe.getsockname()[0]
@@ -151,6 +165,7 @@ class _Handler(BaseHTTPRequestHandler):
             while left > 0 and (piece := file.read(min(65536, left))):
                 self.wfile.write(piece)
                 left -= len(piece)
+                self.owner.reached = max(self.owner.reached, (last + 1 - left) / size)
 
     def log_message(self, *_: object) -> None:
         pass

@@ -35,12 +35,12 @@ Wi-Fi, without a password.
 | Linux (ordinary PCs) | **[LastSwitch-Linux.tar.gz](https://github.com/mevinuu08/lastswitch/releases/latest/download/LastSwitch-Linux.tar.gz)** | Unpack it, open the LastSwitch folder, then run `./LastSwitch` there. |
 
 There is nothing to install. LastSwitch looks for your speakers and opens this page in your browser, with the songs
-from your Music folder. Only your own computer can reach the page.
+from your Music folder. Choose one, and the rest follow. Only your own computer can reach the page.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/speakers-dark.png">
-    <img src="docs/images/speakers.png" alt="The speaker page. Kitchen is playing and lit up, with Pause, Stop and volume buttons. Next to it is a list of songs to click, and a box for internet radio." width="100%">
+    <img src="docs/images/speakers.png" alt="The speaker page. Kitchen is playing and lit up, with Pause, Next, Stop and volume buttons. Next to it is a list of songs to click, and a box for internet radio." width="100%">
   </picture>
   <br>
   <sub>The speaker page, here with pretend speakers.</sub>
@@ -70,7 +70,7 @@ unpack it, open a terminal in that folder, and type `python3 lastswitch.py` befo
 | Command | What it does |
 |---|---|
 | `speaker web my-music-folder` | Opens the page with buttons. |
-| `speaker play my-song.mp3` | Plays a song. It also takes the web address of an internet radio stream. |
+| `speaker play my-song.mp3` | Plays a song, or a whole folder. It also takes the web address of an internet radio stream. |
 | `speaker pause`, `resume`, `stop` | Pauses, carries on or stops the music. |
 | `speaker volume 30` | Sets the volume, from 0 to 100. |
 | `speaker status` | Tells you what the speaker is doing. |
@@ -164,7 +164,7 @@ are sent, so read it first.
 - **Playing on several speakers together is a careful guess**, based on another project's code. It has only been
   tried with pretend speakers.
 - **Only on and off** for plugs and lights. No dimming, colours, heating, timers or energy use.
-- **One song at a time** on speakers.
+- **A short silence between songs**, about two seconds. Songs play in the order of the list, not shuffled.
 - **It cannot connect a device to a new Wi-Fi network.**
 
 <details>
